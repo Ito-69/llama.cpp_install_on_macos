@@ -22,6 +22,22 @@ struct GGUFMetadata {
     /// Whether tensors named `*.nextn.*` were found in the tensor index.
     /// nil = the index could not be read within the header window.
     var hasNextnTensors: Bool?
+    /// Reasoning-effort levels the chat template accepts, when it rejects any
+    /// other (e.g. Qwen 4). Empty = the template states no restriction.
+    var reasoningEfforts: [String] = []
+
+    /// Finds `reasoning_effort not in ('xhigh', 'high', …)` followed by
+    /// raise_exception in a Jinja chat template. A list that only picks a
+    /// fallback (no exception) is not a restriction.
+    static func acceptedEfforts(inTemplate template: String) -> [String] {
+        let pattern = #"reasoning_effort\s+not\s+in\s*[\(\[]([^\)\]]*)[\)\]]\s*-?%\}\s*\{\{-?\s*raise_exception"#
+        guard let re = try? NSRegularExpression(pattern: pattern),
+              let m = re.firstMatch(in: template, range: NSRange(template.startIndex..., in: template)),
+              let r = Range(m.range(at: 1), in: template) else { return [] }
+        return template[r].split(separator: ",")
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n'\"")) }
+            .filter { !$0.isEmpty && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } }
+    }
 
     /// Hybrid architectures that mark full-attention layers by an interval,
     /// with llama.cpp's default interval when the key is absent.
@@ -104,6 +120,7 @@ enum GGUFInfo {
         guard let tensorCount = c.len(wide), let kvCount = c.len(wide) else { return nil }
 
         var arch: String?
+        var chatTemplate: String?
         var numeric: [String: Int] = [:]
         var intArrays: [String: [Int]] = [:]
 
@@ -117,6 +134,7 @@ enum GGUFInfo {
             case T.string:
                 guard let s = c.ggufString(wide) else { break }
                 if key == "general.architecture" { arch = s }
+                if key == "tokenizer.chat_template" { chatTemplate = s }
             case T.u8, T.i8, T.u16, T.i16, T.u32, T.i32, T.u64, T.i64, T.bool:
                 if let v = c.scalarInt(Int(vtype)) { numeric[key] = v }
             case T.f32: _ = c.skip(4)
@@ -139,6 +157,7 @@ enum GGUFInfo {
 
         var meta = GGUFMetadata()
         meta.architecture = arch
+        if let t = chatTemplate { meta.reasoningEfforts = GGUFMetadata.acceptedEfforts(inTemplate: t) }
         if let a = arch {
             meta.blockCount = numeric["\(a).block_count"]
             meta.headCountKV = numeric["\(a).attention.head_count_kv"]

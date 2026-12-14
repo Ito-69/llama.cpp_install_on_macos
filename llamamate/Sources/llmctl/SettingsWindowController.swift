@@ -25,6 +25,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var mlockCheckbox: NSButton!
     private var threadsBatchField: NSTextField!
     private var effortPopup: NSPopUpButton!
+    private var effortHint: NSTextField!
     private var budgetPopup: NSPopUpButton!
     private var parallelPopup: NSPopUpButton!
     private var mtpPopup: NSPopUpButton!
@@ -50,6 +51,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         ("Low", "low"),
         ("Medium", "medium"),
         ("High", "high"),
+        ("Extra high", "xhigh"),
     ]
 
     /// Thinking token limit: (menu title, server.conf value). "" = unlimited.
@@ -309,9 +311,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         rowLabel("Reasoning:", y: ty, in: advView)
         effortPopup = NSPopUpButton(frame: NSRect(x: cx, y: ty, width: 200, height: 24))
         effortPopup.addItems(withTitles: SettingsWindowController.effortOptions.map { $0.title })
-        effortPopup.toolTip = "Reasoning effort passed to the model's chat template (--reasoning-effort). Only models trained with effort levels use it (e.g. gpt-oss); others ignore it — use Thinking limit for those."
+        effortPopup.toolTip = "Reasoning effort passed to the model's chat template (--reasoning-effort). Only models trained with effort levels use it (e.g. gpt-oss, Qwen 4); others ignore it — use Thinking limit for those. Levels the active model does not accept are greyed out."
         advView.addSubview(effortPopup)
-        rowHint("models with effort levels", x: cx + 210, y: ty, in: advView, width: 170)
+        effortPopup.autoenablesItems = false   // see updateEffortControls()
+        effortHint = rowHint("models with effort levels", x: cx + 210, y: ty, in: advView, width: 170)
         ty += rowStep
 
         rowLabel("Thinking limit:", y: ty, in: advView)
@@ -602,13 +605,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         if let idx = SettingsWindowController.effortOptions.firstIndex(where: { $0.value == sm.reasoningEffort }) {
             effortPopup.selectItem(at: idx)
-        } else if ["minimal", "xhigh", "max"].contains(sm.reasoningEffort) {
+        } else if ["minimal", "max"].contains(sm.reasoningEffort) {
             effortPopup.addItem(withTitle: sm.reasoningEffort.capitalized)
             effortPopup.lastItem?.representedObject = sm.reasoningEffort
             effortPopup.selectItem(at: effortPopup.numberOfItems - 1)
         } else {
             effortPopup.selectItem(at: 0)
         }
+        updateEffortControls()
 
         // Restore the thinking limit; keep a hand-edited value that isn't in
         // the list as its own entry so Apply never changes it silently.
@@ -688,6 +692,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         mtpHint.stringValue = hasMTP ? "✓ model has MTP" : "no MTP heads"
         mtpHint.textColor = hasMTP ? .systemGreen : .secondaryLabelColor
         mtpDraftPopup.isEnabled = hasMTP && currentMtp() != "off"
+    }
+
+    /// Greys out effort levels the active model rejects. A saved level that
+    /// isn't accepted stays selected; the start script uses the nearest one.
+    private func updateEffortControls() {
+        let accepted = ConfigManager.detectEfforts(modelPath: ServerManager.shared.modelPath)
+            .split(separator: " ").map(String.init)
+        let opts = SettingsWindowController.effortOptions
+        for (i, item) in effortPopup.itemArray.enumerated() {
+            let value = i < opts.count ? opts[i].value : (item.representedObject as? String ?? "")
+            item.isEnabled = accepted.isEmpty || value == "default" || accepted.contains(value)
+        }
+        let shown = accepted.filter { $0 != "off" && $0 != "none" }
+        effortHint.stringValue = shown.isEmpty ? "models with effort levels" : "model: " + shown.joined(separator: ", ")
     }
 
     private func currentReasoningEffort() -> String {
