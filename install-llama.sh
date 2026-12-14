@@ -85,6 +85,7 @@ REASONING_BUDGET="${REASONING_BUDGET:-}"
 MTP="${MTP:-auto}"
 MTP_DRAFT="${MTP_DRAFT:-4}"
 MODEL_HAS_MTP="${MODEL_HAS_MTP:-0}"
+MODEL_EFFORTS="${MODEL_EFFORTS:-}"
 PARALLEL="${PARALLEL:-}"
 MODE_UPDATE=0
 MODE_STATUS=0
@@ -311,7 +312,7 @@ save_config() {
   san_num PARALLEL ""
   case "${MTP:-auto}" in auto | off) ;; *) warn "Invalid MTP='${MTP}'; using auto"; MTP="auto" ;; esac
   # A different model may not have MTP heads; LlamaMate re-detects on launch.
-  [[ "${MODEL_HAS_MTP_RESET:-0}" == "1" ]] && MODEL_HAS_MTP=0
+  [[ "${MODEL_HAS_MTP_RESET:-0}" == "1" ]] && { MODEL_HAS_MTP=0; MODEL_EFFORTS=""; }
   case "${REASONING_EFFORT:-default}" in
     default | minimal | low | medium | high | xhigh | max) ;;
     *) warn "Invalid REASONING_EFFORT='${REASONING_EFFORT}'; using default"; REASONING_EFFORT="default" ;;
@@ -322,7 +323,7 @@ save_config() {
   local preserved=""
   if [[ -f "$CONFIG_FILE" ]]; then
     preserved="$(grep -E '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' "$CONFIG_FILE" \
-      | grep -vE '^[[:space:]]*(export[[:space:]]+)?(LLAMA_VERSION|MODEL_LABEL|MODEL_REPO|MODEL_FILE|MODEL_PATH|PORT|CONTEXT|HOST|API_KEY|NGL|FA|CTK|CTV|THREADS|BATCH_SIZE|UBATCH_SIZE|CACHE_REUSE|MLOCK|THREADS_BATCH|REASONING_EFFORT|REASONING_BUDGET|MTP|MTP_DRAFT|MODEL_HAS_MTP|PARALLEL|PROFILE)=' \
+      | grep -vE '^[[:space:]]*(export[[:space:]]+)?(LLAMA_VERSION|MODEL_LABEL|MODEL_REPO|MODEL_FILE|MODEL_PATH|PORT|CONTEXT|HOST|API_KEY|NGL|FA|CTK|CTV|THREADS|BATCH_SIZE|UBATCH_SIZE|CACHE_REUSE|MLOCK|THREADS_BATCH|REASONING_EFFORT|REASONING_BUDGET|MTP|MTP_DRAFT|MODEL_HAS_MTP|MODEL_EFFORTS|PARALLEL|PROFILE)=' \
       || true)"
   fi
 
@@ -354,6 +355,7 @@ REASONING_BUDGET="$(sh_escape "${REASONING_BUDGET:-}")"
 MTP="$(sh_escape "${MTP:-auto}")"
 MTP_DRAFT="$(sh_escape "${MTP_DRAFT:-4}")"
 MODEL_HAS_MTP="$(sh_escape "${MODEL_HAS_MTP:-0}")"
+MODEL_EFFORTS="$(sh_escape "${MODEL_EFFORTS:-}")"
 PARALLEL="$(sh_escape "${PARALLEL:-}")"
 PROFILE="$(sh_escape "${PROFILE:-balanced}")"
 EOF
@@ -976,12 +978,14 @@ download_model() {
     [[ -n "$token" ]] && auth_header=(-H "Authorization: Bearer ${token}")
   fi
 
-  # Download using curl with resume support (-C -)
+  # Download using curl with resume support (-C -).
+  # ${arr[@]+…}: macOS ships bash 3.2, where expanding an empty array under
+  # `set -u` aborts the script (i.e. every install without a token).
   if curl -fL \
     --retry 5 \
     --retry-delay 2 \
     -C - \
-    "${auth_header[@]}" \
+    ${auth_header[@]+"${auth_header[@]}"} \
     --progress-bar \
     -o "$temp_file" \
     "$url"; then
@@ -1405,6 +1409,27 @@ fi
 # ── Reasoning controls ───────────────────────────────────────────────────────
 # Effort level is handed to the model's chat template; it only has an effect on
 # models whose template understands it (e.g. gpt-oss). "default" = don't pass.
+# MODEL_EFFORTS (written by LlamaMate from the GGUF chat template) lists the only
+# levels the model accepts; empty = no restriction known. Some templates (Qwen 4)
+# fail every request on any other level, so use the nearest accepted one.
+if [[ -n "${MODEL_EFFORTS:-}" ]]; then
+  accepts_effort() { [[ " ${MODEL_EFFORTS} " == *" $1 "* ]]; }
+  case "${REASONING_EFFORT:-default}" in
+    minimal) EFFORT_ALT="low" ;;
+    medium)  EFFORT_ALT="high" ;;
+    xhigh)   EFFORT_ALT="max high" ;;
+    max)     EFFORT_ALT="xhigh high" ;;
+    *)       EFFORT_ALT="" ;;
+  esac
+  if [[ "${REASONING_EFFORT:-default}" != "default" ]] && ! accepts_effort "${REASONING_EFFORT}"; then
+    EFFORT_NEW="default"
+    for level in ${EFFORT_ALT}; do
+      if accepts_effort "$level"; then EFFORT_NEW="$level"; break; fi
+    done
+    echo "[LlamaMate] This model does not accept reasoning effort '${REASONING_EFFORT}' (accepts: ${MODEL_EFFORTS}); using '${EFFORT_NEW}'." >&2
+    REASONING_EFFORT="${EFFORT_NEW}"
+  fi
+fi
 case "${REASONING_EFFORT:-default}" in
   "" | default) ;;
   minimal | low | medium | high | xhigh | max)

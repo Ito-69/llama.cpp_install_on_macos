@@ -155,6 +155,27 @@ fi
 # ── Reasoning controls ───────────────────────────────────────────────────────
 # Effort level is handed to the model's chat template; it only has an effect on
 # models whose template understands it (e.g. gpt-oss). "default" = don't pass.
+# MODEL_EFFORTS (written by LlamaMate from the GGUF chat template) lists the only
+# levels the model accepts; empty = no restriction known. Some templates (Qwen 4)
+# fail every request on any other level, so use the nearest accepted one.
+if [[ -n "${MODEL_EFFORTS:-}" ]]; then
+  accepts_effort() { [[ " ${MODEL_EFFORTS} " == *" $1 "* ]]; }
+  case "${REASONING_EFFORT:-default}" in
+    minimal) EFFORT_ALT="low" ;;
+    medium)  EFFORT_ALT="high" ;;
+    xhigh)   EFFORT_ALT="max high" ;;
+    max)     EFFORT_ALT="xhigh high" ;;
+    *)       EFFORT_ALT="" ;;
+  esac
+  if [[ "${REASONING_EFFORT:-default}" != "default" ]] && ! accepts_effort "${REASONING_EFFORT}"; then
+    EFFORT_NEW="default"
+    for level in ${EFFORT_ALT}; do
+      if accepts_effort "$level"; then EFFORT_NEW="$level"; break; fi
+    done
+    echo "[LlamaMate] This model does not accept reasoning effort '${REASONING_EFFORT}' (accepts: ${MODEL_EFFORTS}); using '${EFFORT_NEW}'." >&2
+    REASONING_EFFORT="${EFFORT_NEW}"
+  fi
+fi
 case "${REASONING_EFFORT:-default}" in
   "" | default) ;;
   minimal | low | medium | high | xhigh | max)

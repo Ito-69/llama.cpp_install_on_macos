@@ -41,6 +41,12 @@ let recr = GGUFInfo.read(path: "\(dir)/recurrent.gguf")
 check("recurrent_layers: 2 attention layers x 8", recr?.totalKVHeads == 16, "got \(String(describing: recr?.totalKVHeads))")
 check("sliding window -> approximate", recr?.isApproximate == true)
 
+let strict = GGUFInfo.read(path: "\(dir)/effort_strict.gguf")
+check("effort: strict template levels", strict?.reasoningEfforts == ["xhigh", "high", "low", "off"], "got \(String(describing: strict?.reasoningEfforts))")
+let fallback = GGUFInfo.read(path: "\(dir)/effort_fallback.gguf")
+check("effort: fallback template is unrestricted", fallback?.reasoningEfforts == [])
+check("effort: no template is unrestricted", dense?.reasoningEfforts == [])
+
 check("not a GGUF -> nil", GGUFInfo.read(path: "\(dir)/notgguf.gguf") == nil)
 check("missing file -> nil", GGUFInfo.read(path: "\(dir)/does-not-exist.gguf") == nil)
 

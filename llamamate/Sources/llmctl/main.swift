@@ -1215,17 +1215,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
 
         // Remove shell RC entries
-        for rcFile in [home + "/.zshrc", home + "/.bash_profile"] {
+        for name in [".zshrc", ".bash_profile", ".profile"] {
+            // Follow symlinks (dotfiles repos) so the link itself is kept.
+            let rcFile = URL(fileURLWithPath: home + "/" + name).resolvingSymlinksInPath().path
             guard let content = try? String(contentsOfFile: rcFile, encoding: .utf8) else { continue }
-            let lines = content.components(separatedBy: .newlines)
-            var cleaned: [String] = []
-            var skip = false
-            for line in lines {
-                if line == "# llama.cpp (install-llama.sh)" { skip = true }
-                if !skip { cleaned.append(line) }
-                if skip && line.isEmpty { skip = false }
+            let cleaned = ShellProfile.removingInstallerBlock(from: content)
+            if cleaned != content {
+                try? cleaned.write(toFile: rcFile, atomically: true, encoding: .utf8)
             }
-            try? cleaned.joined(separator: "\n").write(toFile: rcFile, atomically: true, encoding: .utf8)
         }
 
         // Show completion

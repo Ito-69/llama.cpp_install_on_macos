@@ -23,7 +23,7 @@ llama.cpp releases ship as bare tarballs — no installer, no PATH setup, no Gat
 - **Models** — curated shortlist, Hugging Face search, or paste a URL. Downloads **resume** after a cancel or quit, are **size-checked**, check free disk space first, and handle **split** (`-00001-of-0000N`) and sub-folder GGUF files.
 - **Server Settings in tabs** — Model, Performance, Network and Advanced; presets for Apple Silicon and Intel; an accurate **RAM estimate** read from the model's GGUF header.
 - **Faster by default** — full GPU offload, flash attention, quantized KV cache, prompt-cache reuse, and **MTP** speculative decoding switched on automatically for models that support it.
-- **Reasoning controls** — reasoning effort (Low / Medium / High) and a thinking-token limit.
+- **Reasoning controls** — reasoning effort (Low / Medium / High / Extra high) and a thinking-token limit.
 - **Private by default** — the server listens on this Mac only; LAN access and an **API key** are one click away. Your Hugging Face token is kept in the macOS **Keychain**.
 - **Your settings survive updates** — extra flags and custom settings live in a file LlamaMate never overwrites.
 - **Updates** — check for new LlamaMate and llama.cpp versions from the menu; Homebrew cask available.
@@ -164,7 +164,7 @@ On Apple Silicon the profiles also set Threads to the number of performance core
 
 | Setting | What it does |
 |---------|--------------|
-| **Reasoning** | Reasoning effort: Default / Low / Medium / High (`--reasoning-effort`). Only models trained with effort levels use it (for example gpt-oss). |
+| **Reasoning** | Reasoning effort: Default / Low / Medium / High / Extra high (`--reasoning-effort`). Only models trained with effort levels use it (for example gpt-oss and Qwen 4). Levels the active model does not accept are greyed out. |
 | **Thinking limit** | Max tokens a thinking model (Qwen3, DeepSeek-R1, …) may spend reasoning before it answers (`--reasoning-budget`): Unlimited, Off, or 512–8192. |
 | **Extra flags** | Any additional llama-server flags, appended last (for example `-np 1`). Kept across updates. An unknown flag stops the server — check **View Server Logs…**. |
 

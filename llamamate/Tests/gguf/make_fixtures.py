@@ -92,6 +92,21 @@ gguf(f'{out}/recurrent.gguf', [
     kv('lfm2.attention.sliding_window', U32, 4096),
 ], ['blk.0.shortconv.weight'])
 
-# 6. Not a GGUF file.
+# 6. Chat templates: one that rejects unknown effort levels (Qwen 4 style), one
+#    that only falls back to a default (not a restriction).
+gguf(f'{out}/effort_strict.gguf', [
+    kv('general.architecture', STR, 'qwen4exp'),
+    kv('tokenizer.chat_template', STR,
+       "{%- if reasoning_effort is not none and reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}\n"
+       "    {{- raise_exception('Unexpected reasoning effort') -}}\n{%- endif -%}"),
+], [])
+gguf(f'{out}/effort_fallback.gguf', [
+    kv('general.architecture', STR, 'other'),
+    kv('tokenizer.chat_template', STR,
+       "{%- if reasoning_effort not in ['low', 'high'] -%}{%- set reasoning_effort = 'low' -%}{%- endif -%}"
+       "{{ raise_exception('unrelated') }}"),
+], [])
+
+# 7. Not a GGUF file.
 with open(f'{out}/notgguf.gguf', 'wb') as f:
     f.write(b'NOPE' + b'\0' * 64)
