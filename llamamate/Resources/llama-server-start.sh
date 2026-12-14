@@ -45,6 +45,10 @@ san THREADS_BATCH ""
 san REASONING_BUDGET ""
 san MTP_DRAFT 4
 san PARALLEL 1
+san MODEL_MIN_BUILD 0
+san MODEL_ON_DISK_MB 0
+MODEL_MIN_BUILD="${MODEL_MIN_BUILD:-0}"
+MODEL_ON_DISK_MB="${MODEL_ON_DISK_MB:-0}"
 
 # ── Effective values (with defaults) ─────────────────────────────────────────
 FA_VAL="${FA:-1}"
@@ -71,7 +75,19 @@ esac
 
 # ── RAM warning (non-blocking) ───────────────────────────────────────────────
 TOTAL_RAM=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
-MODEL_SIZE=$(stat -f%z "${MODEL_PATH:-/dev/null}" 2>/dev/null || echo 0)
+# A split model is several files (…-00001-of-00003.gguf): count them all.
+MODEL_FIRST="${MODEL_PATH:-/dev/null}"
+MODEL_SIZE=0
+if [[ "$MODEL_FIRST" =~ ^(.*)-[0-9]{5}-of-([0-9]{5})\.gguf$ ]]; then
+  for part in "${BASH_REMATCH[1]}"-[0-9][0-9][0-9][0-9][0-9]-of-"${BASH_REMATCH[2]}".gguf; do
+    MODEL_SIZE=$(( MODEL_SIZE + $(stat -f%z "$part" 2>/dev/null || echo 0) ))
+  done
+else
+  MODEL_SIZE=$(stat -f%z "$MODEL_FIRST" 2>/dev/null || echo 0)
+fi
+# MODEL_ON_DISK_MB (written by LlamaMate) is the part read from disk when needed.
+MODEL_SIZE=$(( MODEL_SIZE - MODEL_ON_DISK_MB * 1048576 ))
+[ "$MODEL_SIZE" -lt 0 ] && MODEL_SIZE=0
 CTX_FACTOR=$(( CTX_VAL / 8192 ))
 [ "$CTX_FACTOR" -lt 1 ] && CTX_FACTOR=1
 case "$CTK_VAL" in
@@ -89,6 +105,15 @@ fi
 # do not fail on unknown options.
 HELP="$("$BIN" --help 2>&1 || true)"
 supports() { grep -q -- "$1" <<<"$HELP"; }
+
+# MODEL_MIN_BUILD (written by LlamaMate) is the llama.cpp build the model needs.
+# Only a message: an unknown version or a custom build may still work.
+if [[ "$MODEL_MIN_BUILD" -gt 0 ]]; then
+  BUILD="$("$BIN" --version 2>&1 | sed -nE 's/^version:.*build ([0-9]+).*/\1/p; s/^version: ([0-9]+) .*/\1/p' | head -n 1 || true)"
+  if [[ -n "$BUILD" && "$BUILD" -gt 0 && "$BUILD" -lt "$MODEL_MIN_BUILD" ]]; then
+    echo "[LlamaMate] This model needs llama.cpp build ${MODEL_MIN_BUILD} or newer; build ${BUILD} is installed. Choose 'Check for llama.cpp Update…' in the LlamaMate menu." >&2
+  fi
+fi
 
 # ── Build argument list ──────────────────────────────────────────────────────
 ARGS=(

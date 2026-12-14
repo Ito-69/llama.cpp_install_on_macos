@@ -19,13 +19,14 @@ extension ModelsWindowController {
                 } else {
                     self.searchStatus.stringValue = ""
                 }
+                let files = files.filter { !ModelManager.isHelperFile($0.path) }
                 guard !files.isEmpty else {
                     let msg = "No GGUF quantizations found in this repo."
                     if let sourceStatus = sourceStatus { sourceStatus.stringValue = msg }
                     else { self.searchStatus.stringValue = msg }
                     return
                 }
-                self.presentFilePicker(repo: repo, files: files, suggestedLabel: suggestedLabel)
+                self.presentFilePicker(repo: repo, files: files, suggestedLabel: suggestedLabel, suggestedFile: suggestedFile)
             case .failure(let err):
                 let msg = err.errorDescription ?? "Could not load repo."
                 if let sourceStatus = sourceStatus { sourceStatus.stringValue = msg }
@@ -35,7 +36,7 @@ extension ModelsWindowController {
         }
     }
 
-    private func presentFilePicker(repo: String, files: [HFRepoFile], suggestedLabel: String) {
+    private func presentFilePicker(repo: String, files: [HFRepoFile], suggestedLabel: String, suggestedFile: String?) {
         guard let parent = window else { return }
         // Collapse split sets into a single row (first part, summed size) for
         // display, but keep the full list to resolve the parts on pick.
@@ -43,6 +44,7 @@ extension ModelsWindowController {
         let picker = FilePickerController(
             repo: repo,
             files: display,
+            suggestedFile: suggestedFile,
             parentWindow: parent,
             onPick: { [weak self] picked, label in
                 guard let self = self else { return }
@@ -172,16 +174,18 @@ extension ModelsWindowController {
         alert.addButton(withTitle: "Use This Model")
         alert.addButton(withTitle: "Not Now")
         if alert.runModal() == .alertFirstButtonReturn {
-            do {
-                try ModelManager.shared.activateModel(at: path, label: label, repo: repo)
-                refreshActive()
-                refreshInstalled()
-            } catch {
-                let a = NSAlert()
-                a.messageText = "Could not activate"
-                a.informativeText = error.localizedDescription
-                a.addButton(withTitle: "OK")
-                a.runModal()
+            ModelRequirements.ensure(modelPath: path) { [weak self] in
+                do {
+                    try ModelManager.shared.activateModel(at: path, label: label, repo: repo)
+                    self?.refreshActive()
+                    self?.refreshInstalled()
+                } catch {
+                    let a = NSAlert()
+                    a.messageText = "Could not activate"
+                    a.informativeText = error.localizedDescription
+                    a.addButton(withTitle: "OK")
+                    a.runModal()
+                }
             }
         }
     }

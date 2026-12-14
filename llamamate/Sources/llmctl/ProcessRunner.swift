@@ -1,13 +1,13 @@
 import Foundation
 
 @discardableResult
-func runProcess(executable: String, arguments: [String], currentDirectory: String? = nil, outputCallback: ((String) -> Void)? = nil) -> (exitCode: Int32, fullOutput: String) {
+func runProcess(executable: String, arguments: [String], currentDirectory: String? = nil, withHFToken: Bool = true, outputCallback: ((String) -> Void)? = nil) -> (exitCode: Int32, fullOutput: String) {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: executable)
     task.arguments = arguments
     var env = ProcessInfo.processInfo.environment
     env["DYLD_LIBRARY_PATH"] = NSHomeDirectory() + "/.local/lib"
-    if let hfToken = HFToken.value {
+    if withHFToken, let hfToken = HFToken.value {
         env["HF_TOKEN"] = hfToken
     }
     task.environment = env

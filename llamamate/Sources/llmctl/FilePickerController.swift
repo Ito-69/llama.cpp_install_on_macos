@@ -4,15 +4,17 @@ import Foundation
 final class FilePickerController: NSObject, NSWindowDelegate {
     private let repo: String
     private let files: [HFRepoFile]
+    private let suggestedFile: String?
     private let parentWindow: NSWindow
     private let onPick: (HFRepoFile, String) -> Void
     private let onDismiss: () -> Void
     private var panel: NSPanel!
     private var table: NSTableView!
 
-    init(repo: String, files: [HFRepoFile], parentWindow: NSWindow, onPick: @escaping (HFRepoFile, String) -> Void, onDismiss: @escaping () -> Void) {
+    init(repo: String, files: [HFRepoFile], suggestedFile: String? = nil, parentWindow: NSWindow, onPick: @escaping (HFRepoFile, String) -> Void, onDismiss: @escaping () -> Void) {
         self.repo = repo
         self.files = files
+        self.suggestedFile = suggestedFile
         self.parentWindow = parentWindow
         self.onPick = onPick
         self.onDismiss = onDismiss
@@ -65,6 +67,17 @@ final class FilePickerController: NSObject, NSWindowDelegate {
         let download = NSButton(title: "Download", target: self, action: #selector(downloadClicked))
         download.bezelStyle = .rounded
         download.frame = NSRect(x: 500, y: 16, width: 88, height: 24)
+
+        // Preselect the file the shortlist picked for this Mac's memory.
+        if let row = files.firstIndex(where: { $0.path == suggestedFile }) {
+            t.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            DispatchQueue.main.async { t.scrollRowToVisible(row) }
+            let note = NSTextField(labelWithString: "Selected: the best fit for this Mac's memory.")
+            note.font = NSFont.systemFont(ofSize: 11)
+            note.textColor = .secondaryLabelColor
+            note.frame = NSRect(x: 14, y: 20, width: 380, height: 16)
+            content.addSubview(note)
+        }
 
         content.addSubview(scroll)
         content.addSubview(cancel)

@@ -187,7 +187,7 @@ extension ModelsWindowController {
         let row = browseTable.clickedRow
         guard row >= 0 && row < browseData.count else { return }
         let m = browseData[row]
-        showFilePicker(forRepo: m.id, suggestedLabel: m.displayName)
+        showFilePicker(forRepo: m.id, suggestedLabel: m.displayName, suggestedFile: m.file)
     }
 
     @objc private func searchRowDoubleClicked() {

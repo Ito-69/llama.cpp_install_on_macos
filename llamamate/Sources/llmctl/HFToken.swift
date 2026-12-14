@@ -170,6 +170,7 @@ private final class TokenEditor: NSObject {
 
     func present(parent: NSWindow?) {
         TokenEditor.active = self
+        KeychainStore.retryIfNoToken()
 
         let alert = NSAlert()
         alert.messageText = "Hugging Face Token"
@@ -226,7 +227,7 @@ private final class TokenEditor: NSObject {
                     NotificationCenter.default.post(name: .hfTokenChanged, object: nil)
                 }
             case .alertThirdButtonReturn where canRemove:
-                KeychainStore.delete(KeychainStore.hfTokenAccount)
+                KeychainStore.deleteHFToken()
                 NotificationCenter.default.post(name: .hfTokenChanged, object: nil)
             default:
                 break

@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if isInstalled() {
             ConfigManager.shared.writeLocalConfigTemplateIfMissing()
             ConfigManager.shared.refreshModelCapabilities()
+            ModelRequirements.checkActiveModel()
         }
         // brew upgrade deletes the LaunchAgent plist; put it back (file only —
         // the server is not started here).

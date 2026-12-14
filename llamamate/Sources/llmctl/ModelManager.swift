@@ -44,7 +44,9 @@ final class ModelManager {
     func listInstalled() -> [InstalledModel] {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(atPath: modelsDir) else { return [] }
-        let ggufs = items.filter { $0.hasSuffix(".gguf") }
+        // An active helper file stays listed, so the list shows what is in use.
+        let active = (activeModelPath() as NSString).lastPathComponent
+        let ggufs = items.filter { $0.hasSuffix(".gguf") && (!Self.isHelperFile($0) || $0 == active) }
         func fileSize(_ name: String) -> Int64 {
             (try? fm.attributesOfItem(atPath: modelsDir + "/" + name)[.size] as? Int64) ?? 0
         }
@@ -67,6 +69,19 @@ final class ModelManager {
             result.append(InstalledModel(path: modelsDir + "/" + first, filename: first, size: total))
         }
         return result.sorted { $0.filename < $1.filename }
+    }
+
+    /// True for files that only work next to a model: image projectors (mmproj)
+    /// and separate draft models (mtp-…, dflash-…). A model that merely has
+    /// "MTP" in its name is not one.
+    static func isHelperFile(_ path: String) -> Bool {
+        let name = (path as NSString).lastPathComponent.lowercased()
+        return name.contains("mmproj") || name.hasPrefix("mtp-") || name.hasPrefix("dflash-")
+    }
+
+    func helperFileCount() -> Int {
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: modelsDir)) ?? []
+        return items.filter { $0.hasSuffix(".gguf") && Self.isHelperFile($0) }.count
     }
 
     /// A grouping key shared by all parts of a split GGUF set, or nil for a

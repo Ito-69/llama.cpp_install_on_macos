@@ -25,6 +25,16 @@ struct GGUFMetadata {
     /// Reasoning-effort levels the chat template accepts, when it rejects any
     /// other (e.g. Qwen 4). Empty = the template states no restriction.
     var reasoningEfforts: [String] = []
+    /// Bytes llama.cpp leaves on disk and reads only when needed, so they don't
+    /// count as memory (Qwen 4's n-gram table).
+    var onDemandBytes: Int64 = 0
+
+    /// First llama.cpp build that can load an architecture. Only listed for
+    /// models newer than the builds people may still have installed.
+    static let minimumBuilds: [String: Int] = ["qwen4exp": 12969]
+
+    /// The llama.cpp build this model needs, or nil if any build will do.
+    var minimumBuild: Int? { architecture.flatMap { Self.minimumBuilds[$0] } }
 
     /// Finds `reasoning_effort not in ('xhigh', 'high', …)` followed by
     /// raise_exception in a Jinja chat template. A list that only picks a
@@ -99,16 +109,66 @@ enum GGUFInfo {
     // GGUF value type ids
     private enum T { static let u8=0, i8=1, u16=2, i16=3, u32=4, i32=5, f32=6, bool=7, string=8, array=9, u64=10, i64=11, f64=12 }
 
-    // Cache keyed by path+mtime so repeated Settings updates don't re-read 16 MB.
-    private static var cache: [String: (mtime: TimeInterval, meta: GGUFMetadata)] = [:]
+    // Cache keyed by path, valid while no part changes, so repeated Settings
+    // updates don't re-read the headers.
+    private static var cache: [String: (stamp: String, meta: GGUFMetadata)] = [:]
     private static let cacheLock = NSLock()
 
-    static func read(path: String, maxBytes: Int = 16 * 1024 * 1024) -> GGUFMetadata? {
-        let mtime = ((try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date)?.timeIntervalSince1970 ?? 0
+    /// Every file of the model at `path`: all parts of a split model
+    /// (…-00001-of-00003.gguf), or just the file itself.
+    static func parts(of path: String) -> [String] {
+        guard let r = path.range(of: #"-\d{5}-of-\d{5}\.gguf$"#, options: .regularExpression) else { return [path] }
+        let total = path[r].dropLast(5).suffix(5)
+        guard let n = Int(total), n > 0 else { return [path] }
+        let prefix = String(path[..<r.lowerBound])
+        return (1...n).map { prefix + String(format: "-%05d-of-", $0) + total + ".gguf" }
+    }
+
+    /// Size on disk of the whole model, including every part.
+    static func totalSize(of path: String) -> Int64 {
+        parts(of: path).reduce(0) { $0 + fileSize($1) }
+    }
+
+    private static func fileSize(_ path: String) -> Int64 {
+        (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
+    }
+
+    /// Reads the metadata of the model at `path`. A split model keeps it in the
+    /// first part, while its tensors are spread over all of them.
+    static func read(path: String) -> GGUFMetadata? {
+        let files = parts(of: path)
+        let stamp = files.map { file -> String in
+            let a = try? FileManager.default.attributesOfItem(atPath: file)
+            let mtime = (a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            return "\(mtime)/\(a?[.size] as? Int64 ?? 0)"
+        }.joined(separator: " ")
         cacheLock.lock()
-        if let hit = cache[path], hit.mtime == mtime { cacheLock.unlock(); return hit.meta }
+        if let hit = cache[path], hit.stamp == stamp { cacheLock.unlock(); return hit.meta }
         cacheLock.unlock()
 
+        guard var meta = readFile(files[0]) else { return nil }
+        for file in files.dropFirst() {
+            guard let part = readFile(file) else {
+                if meta.hasNextnTensors == false { meta.hasNextnTensors = nil }   // unknown
+                continue
+            }
+            meta.onDemandBytes += part.onDemandBytes
+            if meta.hasNextnTensors != true {
+                let unknown = meta.hasNextnTensors == nil || part.hasNextnTensors == nil
+                meta.hasNextnTensors = part.hasNextnTensors == true ? true : (unknown ? nil : false)
+            }
+        }
+        // Only counted for models whose minimum build is known to read it on demand.
+        if meta.minimumBuild == nil { meta.onDemandBytes = 0 }
+
+        cacheLock.lock()
+        cache[path] = (stamp, meta)
+        cacheLock.unlock()
+        return meta
+    }
+
+    /// Reads one file. `hasNextnTensors` and `onDemandBytes` cover this file only.
+    private static func readFile(_ path: String, maxBytes: Int = 16 * 1024 * 1024) -> GGUFMetadata? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: maxBytes), data.count >= 24 else { return nil }
@@ -173,25 +233,33 @@ enum GGUFInfo {
         }
 
         // Tensor index follows the KV section: name, n_dims, dims[], type, offset.
-        // Only needed to confirm MTP heads are really present in this file.
-        if kvComplete, (meta.nextnPredictLayers ?? 0) > 0 {
+        // It confirms MTP heads are really present and gives the table's size.
+        if kvComplete {
             var found = false
             var complete = true
+            var offsets: [Int] = []
+            var table: Int?
             for _ in 0..<max(0, tensorCount) {
                 guard let name = c.ggufString(wide),
                       let nDims = c.u32(),
                       c.skip(Int(nDims) * 8),   // dims (u64 each)
                       c.skip(4),                // ggml type
-                      c.skip(8)                 // data offset
+                      let offset = c.u64(), offset <= UInt64(Int.max)
                 else { complete = false; break }
-                if name.contains(".nextn.") { found = true; break }
+                offsets.append(Int(offset))
+                if name.contains(".nextn.") { found = true }
+                if name == "per_layer_token_embd.weight" { table = Int(offset) }
             }
             meta.hasNextnTensors = found ? true : (complete ? false : nil)
+            if complete, let start = table {
+                // A tensor ends where the next one starts, or at the end of the file.
+                let align = max(1, numeric["general.alignment"] ?? 32)
+                let dataStart = (c.i + align - 1) / align * align
+                let end = offsets.filter { $0 > start }.min() ?? Int(fileSize(path)) - dataStart
+                // llama.cpp loads smaller tensors normally.
+                if end - start > 4 * 1024 * 1024 * 1024 { meta.onDemandBytes = Int64(end - start) }
+            }
         }
-
-        cacheLock.lock()
-        cache[path] = (mtime, meta)
-        cacheLock.unlock()
         return meta
     }
 

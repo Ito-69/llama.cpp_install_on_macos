@@ -9,6 +9,8 @@ struct CuratedModel: Decodable {
     let sizeGB: Double        // size of the ~4-bit file (verified in CI)
     let minRAM: Int           // recommended Mac memory in GB
     let description: String
+    /// The file picked for this Mac's memory (`byMemory` entries only).
+    var file: String?
     /// From the opt-in "community" list (fine-tunes / uncensored by third parties).
     var isCommunity = false
 
@@ -17,14 +19,41 @@ struct CuratedModel: Decodable {
         case displayName = "name"
     }
 
+    private static var macGB: Double { Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824 }
+
+    /// `models` plus the `byMemory` entries this Mac can run, each with the file
+    /// that suits its memory, placed by the memory that file needs.
+    static func merge(_ models: [CuratedModel], _ byMemory: [MemoryPickedModel], macGB: Double = macGB) -> [CuratedModel] {
+        var out = models
+        for m in byMemory {
+            guard let v = m.variants.filter({ Double($0.minRAM) <= macGB + 0.5 }).max(by: { $0.minRAM < $1.minRAM }) else { continue }
+            let entry = CuratedModel(id: m.id, displayName: m.name, sizeGB: v.sizeGB, minRAM: v.minRAM,
+                                     description: m.description, file: v.file)
+            out.insert(entry, at: out.firstIndex { $0.minRAM > v.minRAM } ?? out.count)
+        }
+        return out
+    }
+
     var sizeText: String { String(format: "~%.1f GB", sizeGB) }
     var ramText: String { "\(minRAM) GB+" }
 
     /// True when this Mac has less memory than the model needs.
     var exceedsThisMac: Bool {
-        let macGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
-        return Double(minRAM) > macGB + 0.5
+        Double(minRAM) > Self.macGB + 0.5
     }
+}
+
+/// A model offered in a different size depending on the Mac's memory.
+struct MemoryPickedModel: Decodable {
+    struct Variant: Decodable {
+        let minRAM: Int
+        let sizeGB: Double   // download size, all parts
+        let file: String     // path in the repo, first part
+    }
+    let id: String
+    let name: String
+    let description: String
+    let variants: [Variant]
 }
 
 private struct CatalogFile: Decodable {
@@ -36,6 +65,9 @@ private struct CatalogFile: Decodable {
     /// Opt-in list. A separate key so app versions without the opt-in
     /// (v2.5.3) never show these entries.
     let community: [CuratedModel]?
+    /// Also a separate key: versions before 2.6.0 can't pick a size and don't
+    /// check that llama.cpp is new enough, so they never show these.
+    let byMemory: [MemoryPickedModel]?
 }
 
 private struct Catalog {
@@ -90,7 +122,7 @@ final class ModelCatalog {
             c.isCommunity = true
             return c
         }
-        return Catalog(revision: file.revision ?? 0, models: file.models, community: community)
+        return Catalog(revision: file.revision ?? 0, models: CuratedModel.merge(file.models, file.byMemory ?? []), community: community)
     }
 
     private static func load(path: String) -> Catalog? {
@@ -125,6 +157,7 @@ final class ModelCatalog {
                 let old = self.models + self.community
                 let changed = all.map(\.id) != old.map(\.id)
                     || all.map(\.description) != old.map(\.description)
+                    || all.map(\.file) != old.map(\.file)
                 self.models = fresh.models
                 self.community = fresh.community
                 self.revision = fresh.revision
