@@ -311,7 +311,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Shows whether the active model has MTP heads and enables the draft
     /// selector only when MTP will actually be used.
     private func updateMtpControls() {
-        let hasMTP = ConfigManager.detectMTP(modelPath: ServerManager.shared.config.modelPath) == "1"
+        let hasMTP = GGUFInfo.read(path: ServerManager.shared.config.modelPath)?.supportsMTP == true
         mtpHint.stringValue = hasMTP ? "✓ model has MTP" : "no MTP heads"
         mtpHint.textColor = hasMTP ? .systemGreen : .secondaryLabelColor
         mtpDraftPopup.isEnabled = hasMTP && mtpPopup.selectedValue != "off"
@@ -320,8 +320,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Greys out effort levels the active model rejects. A saved level that
     /// isn't accepted stays selected; the start script uses the nearest one.
     func updateEffortControls() {
-        let accepted = ConfigManager.detectEfforts(modelPath: ServerManager.shared.config.modelPath)
-            .split(separator: " ").map(String.init)
+        let accepted = GGUFInfo.read(path: ServerManager.shared.config.modelPath)?.reasoningEfforts ?? []
         for item in effortPopup.itemArray {
             let value = item.representedObject as? String ?? ""
             item.isEnabled = accepted.isEmpty || value == "default" || accepted.contains(value)
@@ -381,6 +380,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             ctxWarn = String(format: "\n⚠︎ Context %d is above this model's trained limit (%d) — answers may get worse.", context, mc)
         }
 
+        var notes: [String] = []
+        if e.onDiskGB > 0 { notes.append(String(format: "%.1f GB more stays on disk.", e.onDiskGB)) }
+        if let roomier = RamEstimate.roomierContext(than: context, options: Self.standardContextValues.compactMap { Int($0) },
+                                                    modelPath: ServerManager.shared.config.modelPath,
+                                                    cacheType: currentCtk(), availableGB: availGB) {
+            notes.append("There is room for a longer context: up to \(roomier).")
+        }
+        let hint = notes.isEmpty ? "" : "\n" + notes.joined(separator: " ")
+
         if neededGB > availGB {
             ramLabel.stringValue = String(format: "⚠️  ~%.1f GB needed, %.0f GB available — may crash or swap!%@%@", neededGB, availGB, suffix, ctxWarn)
             ramLabel.textColor = .systemRed
@@ -388,7 +396,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             ramLabel.stringValue = String(format: "⚠️  ~%.1f GB needed, %.0f GB available — close other apps%@%@", neededGB, availGB, suffix, ctxWarn)
             ramLabel.textColor = .systemOrange
         } else {
-            ramLabel.stringValue = String(format: "%.1f GB model + %.1f GB ctx ≈ %.1f GB needed, %.0f GB available ✓%@%@", e.modelGB, e.contextGB, neededGB, availGB, suffix, ctxWarn)
+            ramLabel.stringValue = String(format: "%.1f GB model + %.1f GB ctx ≈ %.1f GB needed, %.0f GB available ✓%@%@%@", e.modelGB, e.contextGB, neededGB, availGB, suffix, ctxWarn, hint)
             ramLabel.textColor = ctxWarn.isEmpty ? .secondaryLabelColor : .systemOrange
         }
     }

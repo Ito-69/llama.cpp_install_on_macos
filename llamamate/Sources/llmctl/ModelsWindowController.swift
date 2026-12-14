@@ -271,8 +271,7 @@ final class ModelsWindowController: NSObject, NSWindowDelegate {
         let sizeStr: String
         let path = s.modelPath
         if !path.isEmpty, FileManager.default.fileExists(atPath: path) {
-            let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
-            sizeStr = " — \(Self.formatSize(size))"
+            sizeStr = " — \(Self.formatSize(GGUFInfo.totalSize(of: path)))"
         } else {
             sizeStr = ""
         }
@@ -283,17 +282,24 @@ final class ModelsWindowController: NSObject, NSWindowDelegate {
     func refreshInstalled() {
         let models = ModelManager.shared.listInstalled()
         installedTable.reloadData()
+        // Helper files still take disk space, so say that they are there.
+        let helpers = ModelManager.shared.helperFileCount()
+        let note = helpers == 0 ? "" : " · \(helpers) helper file\(helpers == 1 ? "" : "s") (mmproj / draft) in ~/models not listed"
         if models.isEmpty {
-            installedStatus.stringValue = "(none — use Browse or Install from URL)"
+            installedStatus.stringValue = "(none — use Browse or Install from URL)" + note
         } else {
             let active = models.filter { $0.isActive }.count
-            installedStatus.stringValue = "\(models.count) installed, \(active) active"
+            installedStatus.stringValue = "\(models.count) installed, \(active) active" + note
         }
     }
 
     // MARK: Activate
 
     func activateModel(_ m: InstalledModel) {
+        ModelRequirements.ensure(modelPath: m.path) { [weak self] in self?.activateNow(m) }
+    }
+
+    private func activateNow(_ m: InstalledModel) {
         do {
             try ModelManager.shared.activateModel(at: m.path, label: m.filename, repo: m.filename)
             refreshActive()

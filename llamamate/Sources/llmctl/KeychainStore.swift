@@ -54,14 +54,47 @@ enum KeychainStore {
 
     // MARK: Hugging Face token convenience
 
+    // macOS may ask for the password on every read (always after an app update,
+    // as the app is signed ad hoc), so read the token once and remember it, also
+    // when the user said no. The lock makes simultaneous first reads ask once.
+    private static let tokenLock = NSLock()
+    private static var tokenWasRead = false
+    private static var rememberedToken: String?
+
     /// Non-empty Hugging Face token, or nil.
     static var hfToken: String? {
-        guard let t = get(hfTokenAccount), !t.isEmpty else { return nil }
-        return t
+        tokenLock.lock()
+        defer { tokenLock.unlock() }
+        if !tokenWasRead {
+            rememberedToken = get(hfTokenAccount).flatMap { $0.isEmpty ? nil : $0 }
+            tokenWasRead = true
+        }
+        return rememberedToken
     }
 
     static func setHFToken(_ token: String) {
+        tokenLock.lock()
+        defer { tokenLock.unlock() }
         set(token, account: hfTokenAccount)
+        rememberedToken = token
+        tokenWasRead = true
+    }
+
+    static func deleteHFToken() {
+        tokenLock.lock()
+        defer { tokenLock.unlock() }
+        if delete(hfTokenAccount) {
+            rememberedToken = nil
+            tokenWasRead = true
+        }
+    }
+
+    /// Lets the next read ask again if there is no token yet, for example after
+    /// the user denied access and then opened the token window.
+    static func retryIfNoToken() {
+        tokenLock.lock()
+        defer { tokenLock.unlock() }
+        if rememberedToken == nil { tokenWasRead = false }
     }
 
     /// One-time migration: move a token previously stored in UserDefaults into

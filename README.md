@@ -96,9 +96,20 @@ The llama icon shows the server state: **full** = running, **half-faded** = load
 **Models…** opens a window with four tabs:
 
 - **Active** — the current model, its size and server state.
-- **Browse** — a curated **Shortlist**, or **Search** Hugging Face (sorted by downloads). The shortlist shows each model's download size and the **Mac RAM** it needs (orange when it's more than your Mac has); hover a row for the full description. Picking a repo opens a file picker with every quantization and its size; split models appear as one entry with their total size.
+- **Browse** — a curated **Shortlist**, or **Search** Hugging Face (sorted by downloads). The shortlist shows each model's download size and the **Mac RAM** it needs (orange when it's more than your Mac has); hover a row for the full description. Picking a repo opens a file picker with every quantization and its size; split models appear as one entry with their total size. Helper files (image projectors, separate draft models) are left out, as they don't run on their own.
 - **Installed** — every model in `~/models/` (✓ = active). **Make Active** switches and restarts the server; **Delete…** removes the file (all parts of a split model).
 - **Install from URL** — paste `owner/repo`, `https://huggingface.co/owner/repo`, or a direct `…/resolve/main/<file>.gguf` link.
+
+**Qwen 4** — the shortlist offers Qwen4 35B A3B on Macs with 24 GB or more and preselects the file that suits the Mac's memory:
+
+| Mac memory | File | Download | In memory |
+|------------|------|----------|-----------|
+| 24 GB | UD-Q2_K_XL | 27.7 GB | 16.2 GB |
+| 32 GB | UD-IQ4_XS | 32.0 GB | 20.5 GB |
+| 48 GB | UD-Q4_K_XL | 36.2 GB | 24.7 GB |
+| 64 GB and more | UD-Q6_K | 51.0 GB | 29.2 GB |
+
+The rest of the download is a large table that llama.cpp reads from disk when needed. Qwen 4 needs llama.cpp build 12969 or newer: with an older build, LlamaMate offers the update before switching to the model, and your current model keeps working until then.
 
 **Community models** — tick **Show community models (uncensored / fine-tunes)** to add verified models from independent authors (abliterated/uncensored versions and merges, several with MTP). It's off by default and explained the first time you turn it on: these models are not made by the original model makers, and uncensored ones answer requests the original would refuse — check each model card.
 
@@ -113,7 +124,7 @@ You don't need one for public models — including the default one and most GGUF
 - **Gated models** (for example official Llama or Gemma repos) — you also accept the licence on the model's page.
 - **Download limits** — Hugging Face limits requests from networks without a login.
 
-LlamaMate doesn't ask for it up front. When Hugging Face says a login, a licence or a higher limit is needed, it explains what happened and offers **Add Token…** / **Open Model Page**. Anytime, use **Hugging Face: Set Token…** at the top right of the Models window: paste, **Test** (shows the account name), **Save** or **Remove Token**. The token is stored in your macOS Keychain.
+LlamaMate doesn't ask for it up front. When Hugging Face says a login, a licence or a higher limit is needed, it explains what happened and offers **Add Token…** / **Open Model Page**. Anytime, use **Hugging Face: Set Token…** at the top right of the Models window: paste, **Test** (shows the account name), **Save** or **Remove Token**. The token is stored in your macOS Keychain. LlamaMate reads it at most once per launch, so macOS should not keep asking for your password.
 
 Already logged in with the Hugging Face CLI (`hf auth login`)? LlamaMate uses that token automatically (`~/.cache/huggingface/token`, or `HF_HOME` / `HF_TOKEN_PATH`) unless you save a different one.
 
@@ -172,7 +183,7 @@ New options are only passed to llama-server when the installed llama.cpp build s
 
 ### RAM estimate
 
-The bottom of the window shows *model + KV cache ≈ needed* versus the memory macOS lets the GPU use (Metal's working-set limit, about 70–75% of RAM). The KV cache is calculated from the model's GGUF header — layers, KV heads, head size, context and cache type — and for hybrid models (Qwen3.5 / Qwen3-Next, Mamba-style layers) only layers that actually keep a cache are counted. Sliding-window models are marked *(approx.)*.
+The bottom of the window shows *model + KV cache ≈ needed* versus the memory macOS lets the GPU use (Metal's working-set limit, about 70–75% of RAM). The KV cache is calculated from the model's GGUF header — layers, KV heads, head size, context and cache type — and for hybrid models (Qwen3.5 / Qwen3-Next, Mamba-style layers) only layers that actually keep a cache are counted. Sliding-window models are marked *(approx.)*. All parts of a split model are counted, except a table that stays on disk (Qwen 4). When there is plenty of room, a note suggests the longest context that fits; LlamaMate doesn't change the setting itself.
 
 ### Your own settings
 

@@ -33,6 +33,8 @@ struct ServerConfig: Equatable {
     var mtpDraft = "4"                // --spec-draft-n-max
     var modelHasMTP = "0"             // computed from the GGUF on every write
     var modelEfforts = ""             // computed: effort levels the model accepts, "" = any
+    var modelMinBuild = "0"           // computed: llama.cpp build the model needs, 0 = any
+    var modelOnDiskMB = "0"           // computed: part of the model read from disk when needed
     var parallel = ""                 // "" = 1 slot, "0" = llama.cpp decides, N = slots (-np)
     var profile = "balanced"
 
@@ -62,6 +64,8 @@ struct ServerConfig: Equatable {
         ("MTP_DRAFT", \.mtpDraft),
         ("MODEL_HAS_MTP", \.modelHasMTP),
         ("MODEL_EFFORTS", \.modelEfforts),
+        ("MODEL_MIN_BUILD", \.modelMinBuild),
+        ("MODEL_ON_DISK_MB", \.modelOnDiskMB),
         ("PARALLEL", \.parallel),
         ("PROFILE", \.profile),
     ]

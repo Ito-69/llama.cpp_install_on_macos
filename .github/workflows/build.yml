@@ -53,6 +53,13 @@ jobs:
           swiftc llamamate/Sources/llmctl/ServerConfig.swift llamamate/Tests/config/main.swift -o "$RUNNER_TEMP/config-test"
           "$RUNNER_TEMP/config-test" "$PWD"
 
+      - name: App tests
+        run: |
+          set -euo pipefail
+          cd llamamate
+          swiftc $(ls Sources/llmctl/*.swift | grep -v '/main.swift') Tests/app/main.swift -o "$RUNNER_TEMP/app-test"
+          "$RUNNER_TEMP/app-test" .. "$RUNNER_TEMP/gguf-fixtures"
+
       - name: Build app (universal)
         run: cd llamamate && ./build.sh
 

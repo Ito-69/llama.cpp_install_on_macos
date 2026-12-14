@@ -32,36 +32,32 @@ final class ConfigManager {
 
     // MARK: Write server.conf
 
-    /// Re-detects model features (MTP heads, reasoning-effort levels) for the configured model and
+    /// Re-detects model features (MTP heads, reasoning-effort levels, …) for the configured model and
     /// rewrites server.conf only if the stored value is stale — e.g. after the
     /// installer switched models. Takes effect on the next server start.
     func refreshModelCapabilities() {
         let config = read()
         guard !config.modelPath.isEmpty,
               FileManager.default.fileExists(atPath: config.modelPath) else { return }
-        if Self.detectMTP(modelPath: config.modelPath) != config.modelHasMTP
-            || Self.detectEfforts(modelPath: config.modelPath) != config.modelEfforts {
+        if Self.withModelCapabilities(config) != config {
             try? write(config)
             ServerManager.shared.reloadConfig()
         }
     }
 
-    /// "1" when the model at `path` ships MTP heads llama.cpp can use.
-    static func detectMTP(modelPath: String) -> String {
-        guard !modelPath.isEmpty, let meta = GGUFInfo.read(path: modelPath) else { return "0" }
-        return meta.supportsMTP ? "1" : "0"
-    }
-
-    /// Space-separated effort levels the model at `path` accepts ("" = any).
-    static func detectEfforts(modelPath: String) -> String {
-        guard !modelPath.isEmpty, let meta = GGUFInfo.read(path: modelPath) else { return "" }
-        return meta.reasoningEfforts.joined(separator: " ")
+    /// `config` with the computed MODEL_* values read from its model's GGUF header.
+    private static func withModelCapabilities(_ config: ServerConfig) -> ServerConfig {
+        let meta = config.modelPath.isEmpty ? nil : GGUFInfo.read(path: config.modelPath)
+        var c = config
+        c.modelHasMTP = meta?.supportsMTP == true ? "1" : "0"
+        c.modelEfforts = meta?.reasoningEfforts.joined(separator: " ") ?? ""
+        c.modelMinBuild = String(meta?.minimumBuild ?? 0)
+        c.modelOnDiskMB = String((meta?.onDemandBytes ?? 0) / 1_048_576)
+        return c
     }
 
     func write(_ config: ServerConfig) throws {
-        var config = config
-        config.modelHasMTP = Self.detectMTP(modelPath: config.modelPath)
-        config.modelEfforts = Self.detectEfforts(modelPath: config.modelPath)
+        let config = Self.withModelCapabilities(config)
         let current = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
         try FileManager.default.createDirectory(atPath: (configPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try config.fileContent(replacing: current).write(toFile: configPath, atomically: true, encoding: .utf8)

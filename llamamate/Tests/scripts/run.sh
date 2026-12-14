@@ -63,5 +63,28 @@ check     "effort: default starts the server" "$(effort default "$Q4")" "ARGS"
 check_not "effort: default passes no flag" "$(effort default "$Q4")" "--reasoning-effort"
 check_not "effort: no near level -> not passed" "$(effort medium "low")" "--reasoning-effort"
 
+# ── Split models and models that need a newer llama.cpp ──────────────────────
+cat > "$TMP/bin/server" <<'H'
+#!/bin/bash
+[[ "$1" == "--version" ]] && { echo "$FAKE_VERSION" >&2; exit 0; }
+[[ "$1" == "--help" ]] && exit 0
+echo "ARGS $*"
+H
+# Huge sparse files, so the sum is above any Mac's memory.
+mkfile -n 1g "$HOME/models/s-00001-of-00002.gguf"
+mkfile -n 4000g "$HOME/models/s-00002-of-00002.gguf"
+start() {  # version line, needed build, MB on disk
+  printf 'MODEL_PATH="%s"\nMODEL_MIN_BUILD="%s"\nMODEL_ON_DISK_MB="%s"\n' "$HOME/models/s-00001-of-00002.gguf" "$2" "$3" > "$HOME/.config/llama/server.conf"
+  FAKE_VERSION="$1" LLAMA_SERVER_BIN="$TMP/bin/server" /bin/bash "$ROOT/llamamate/Resources/llama-server-start.sh" 2>&1
+}
+NEW="version: 1.1.1-dev (build 13269, commit 467be7e23)"; OLD="version: 12182 (abc1234)"
+check     "split: all parts count as memory" "$(start "$NEW" "" "")" "WARNING: model needs"
+check_not "split: the part on disk does not" "$(start "$NEW" "" 4096000)" "WARNING: model needs"
+check     "build: too old -> says so" "$(start "$OLD" 12969 0)" "needs llama.cpp build 12969 or newer; build 12182"
+check     "build: too old -> still starts" "$(start "$OLD" 12969 0)" "ARGS -m"
+check_not "build: new enough" "$(start "$NEW" 12969 0)" "or newer"
+check     "build: unknown version still starts" "$(start "custom" 12969 0)" "ARGS -m"
+check_not "build: unknown version -> no message" "$(start "custom" 12969 0)" "or newer"
+
 [[ "$FAILED" -eq 0 ]] && echo "all script checks passed"
 exit "$FAILED"

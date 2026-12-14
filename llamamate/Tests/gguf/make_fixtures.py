@@ -110,3 +110,37 @@ gguf(f'{out}/effort_fallback.gguf', [
 # 7. Not a GGUF file.
 with open(f'{out}/notgguf.gguf', 'wb') as f:
     f.write(b'NOPE' + b'\0' * 64)
+
+# 8. Split models. Qwen 4 keeps a big table on disk: a tensor of more than 4 GiB
+#    (sparse file, takes no space). MTP tensors can be in any part.
+GB = 10**9
+TABLE = 'per_layer_token_embd.weight'
+
+def split(name, kvs, parts):
+    for i, (tensors, size) in enumerate(parts):
+        data = b'GGUF' + struct.pack('<IQQ', 3, len(tensors), len(kvs) if i == 0 else 0)
+        if i == 0: data += b''.join(kvs)
+        for t, offset in tensors:
+            data += s(t) + struct.pack('<IQQIQ', 2, 16, 16, 0, offset)
+        with open(f'{out}/{name}-{i+1:05d}-of-{len(parts):05d}.gguf', 'wb') as f:
+            f.write(data)
+            f.truncate(size)
+
+def arch_kvs(arch):
+    return [
+        kv('general.architecture', STR, arch),
+        kv(f'{arch}.block_count', U32, 41),
+        kv(f'{arch}.attention.head_count_kv', U32, 2),
+        kv(f'{arch}.attention.key_length', U32, 256),
+        kv(f'{arch}.nextn_predict_layers', U32, 1),
+        kv(f'{arch}.context_length', U32, 1048576),
+    ]
+
+# Table alone in the last part; nearly empty first part with the table in the
+# middle of the second; the same files for a model that loads everything; a
+# table too small to stay on disk.
+split('q4', arch_kvs('qwen4exp'), [([('blk.40.nextn.x.weight', 0)], 16 * GB), ([(TABLE, 0)], 11 * GB)])
+split('q4mid', arch_kvs('qwen4exp'), [([], 10**7), ([('a.weight', 0), (TABLE, 10 * GB), ('b.weight', 21 * GB)], 28 * GB),
+                                      ([('blk.40.nextn.x.weight', 0)], 5 * GB)])
+split('other', arch_kvs('other'), [([('a.weight', 0)], 16 * GB), ([(TABLE, 0)], 11 * GB)])
+split('small', arch_kvs('qwen4exp'), [([('a.weight', 0)], 16 * GB), ([(TABLE, 0)], 4 * GB)])

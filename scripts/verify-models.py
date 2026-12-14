@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Checks catalog/models.json against Hugging Face.
 
+Entries in "byMemory" name one file per Mac memory size; each is checked
+instead of the ~4-bit file.
+
 For every model: the repo exists and is public (not gated), it contains a
 ~4-bit GGUF (Q4_K_M preferred), and the listed sizeGB is within 20% of that
 file's real size (split files are summed). Entries marked "mtp": true must
@@ -59,12 +62,55 @@ def list_files(repo):
     return files
 
 
+def is_helper(name):
+    """Image projectors and separate draft models; same rule as the app."""
+    name = name.lower()
+    return "mmproj" in name or name.startswith(("mtp-", "dflash-"))
+
+
+def set_size(files, first):
+    """Size of the model whose first part is `first`, 0 if that file or a part is missing."""
+    sizes = dict(files)
+    m = SPLIT.search(first)
+    if not m:
+        return sizes.get(first, 0)
+    parts = [f"{first[:m.start()]}-{i:05d}-of-{m.group(2)}.gguf" for i in range(1, int(m.group(2)) + 1)]
+    return sum(sizes[p] for p in parts) if all(p in sizes for p in parts) else 0
+
+
+def check_by_memory(entry):
+    """Rows for one "byMemory" entry: (name, result, detail)."""
+    repo = entry["id"]
+    info, _ = get(f"https://huggingface.co/api/models/{repo}")
+    if info.get("gated"):
+        return [(repo, "FAIL", f"gated ({info.get('gated')}) - needs a login")]
+    for key in ("name", "description"):
+        if not entry.get(key):
+            return [(repo, "FAIL", f"missing '{key}'")]
+    if not entry.get("variants"):
+        return [(repo, "FAIL", "no variants")]
+    files = list_files(repo)
+    rows = []
+    for v in entry["variants"]:
+        name = f"{repo}  [{v['minRAM']} GB Mac]"
+        real = set_size(files, v["file"]) / 1e9
+        if not real:
+            rows.append((name, "FAIL", f"{v['file']} or one of its parts not found"))
+        elif abs(v["sizeGB"] - real) / real > 0.02:
+            rows.append((name, "FAIL", f"sizeGB {v['sizeGB']} but {v['file']} is {real:.1f} GB"))
+        elif entry.get("mtp") and not header_has_mtp(repo, v["file"]):
+            rows.append((name, "FAIL", f"marked mtp but {v['file']} has no MTP (nextn) tensors"))
+        else:
+            rows.append((name, "ok", f"{real:.1f} GB ({v['file']})"))
+    return rows
+
+
 def pick(files):
     """Best ~4-bit GGUF; split sets are grouped and summed."""
     groups = {}
     for path, size in files:
         name = path.split("/")[-1]
-        if "mmproj" in name.lower():
+        if is_helper(name):
             continue
         key = SPLIT.sub("", path)
         g = groups.setdefault(key, [0, path])
@@ -87,7 +133,8 @@ def main():
     # (separate key, so app versions without the opt-in never show them).
     models = [dict(m, _list="models") for m in catalog["models"]]
     models += [dict(m, _list="community") for m in catalog.get("community", [])]
-    ids = [m["id"] for m in models]
+    by_memory = catalog.get("byMemory", [])
+    ids = [m["id"] for m in models + by_memory]
     failures = 0
     rows = []
     if len(ids) != len(set(ids)):
@@ -135,6 +182,14 @@ def main():
             note = " + MTP heads" if m.get("mtp") else ""
             rows.append((repo, "ok", f"{quant} {real:.1f} GB ({path}){note}"))
 
+    for entry in by_memory:
+        try:
+            result = check_by_memory(entry)
+        except Exception as e:
+            result = [(entry.get("id", "?"), "FAIL", str(e) or repr(e))]
+        rows += result
+        failures += sum(r[1] == "FAIL" for r in result)
+
     # The installer's presets must point at files that exist.
     with open(INSTALLER) as f:
         presets = sorted(set(re.findall(r'MODEL_REPO="([^"$]+)"\s+MODEL_FILE="([^"$]+)"', f.read())))
@@ -159,7 +214,7 @@ def main():
             f.write("| Model | Result | Detail |\n|---|---|---|\n")
             for repo, s, detail in rows:
                 f.write(f"| `{repo}` | {s} | {detail} |\n")
-    print(f"\n{len(models)} models, {failures} failure(s)")
+    print(f"\n{len(models) + len(by_memory)} models, {failures} failure(s)")
     sys.exit(1 if failures else 0)
 
 

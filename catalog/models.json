@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "revision": 3,
-  "updated": "2026-11-07",
+  "revision": 4,
+  "updated": "2026-12-14",
   "models": [
     {
       "id": "unsloth/Qwen3.5-2B-GGUF",
@@ -80,6 +80,20 @@
       "sizeGB": 22.1,
       "minRAM": 32,
       "description": "Mixture-of-experts. Fast replies for its size."
+    }
+  ],
+  "byMemory": [
+    {
+      "id": "unsloth/Qwen4-35B-A3B-GGUF",
+      "name": "Qwen4 35B A3B (MTP)",
+      "mtp": true,
+      "description": "Newest Qwen, in the size that suits this Mac. Part of the download stays on disk and is read when needed.",
+      "variants": [
+        { "minRAM": 24, "sizeGB": 27.7, "file": "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf" },
+        { "minRAM": 32, "sizeGB": 32.0, "file": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf" },
+        { "minRAM": 48, "sizeGB": 36.2, "file": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf" },
+        { "minRAM": 64, "sizeGB": 51.0, "file": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf" }
+      ]
     }
   ],
   "community": [

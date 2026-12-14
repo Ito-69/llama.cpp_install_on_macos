@@ -60,10 +60,12 @@ final class UpdateManager: NSObject {
         }
     }
 
-    func applyUpdate() {
+    /// `completion` runs when the user closes the result window.
+    func applyUpdate(completion: @escaping () -> Void = {}) {
         runScript(args: ["--upgrade"], title: "Update Result") { [weak self] _ in
             self?.cleanupArchive(APP_SUPPORT_DIR)
             MenuBarController.shared.setUpdateAvailable(false)
+            completion()
         }
     }
 
@@ -92,6 +94,7 @@ final class UpdateManager: NSObject {
                 executable: "/bin/bash",
                 arguments: [INSTALL_SCRIPT_PATH] + args,
                 currentDirectory: scriptDir,
+                withHFToken: false,   // only downloads from GitHub
                 outputCallback: { append($0) }
             )
 
