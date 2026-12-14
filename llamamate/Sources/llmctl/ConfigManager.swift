@@ -2,56 +2,6 @@ import AppKit
 import CryptoKit
 import Foundation
 
-// MARK: - Server Config
-
-struct ServerConfig: Equatable {
-    var modelLabel = ""
-    var modelRepo = ""
-    var modelFile = ""
-    var modelPath = ""
-    var port = "8080"
-    var context = "8192"
-    var host = "127.0.0.1"
-    var apiKey = ""
-    var ngl = "99"
-    var fa = "1"
-    var ctk = "q8_0"
-    var ctv = "q8_0"
-    var threads = "0"
-    var batchSize = "2048"
-    var ubatchSize = "512"
-    var cacheReuse = "256"
-    var mlock = "0"
-    var threadsBatch = ""
-    var reasoningEffort = "default"   // default | low | medium | high
-    var reasoningBudget = ""          // "" = unlimited, "0" = off, N = token limit
-    var mtp = "auto"                  // auto = on when the model has MTP heads | off
-    var mtpDraft = "4"                // --spec-draft-n-max
-    var modelHasMTP = "0"             // computed from the GGUF on every write
-    var modelEfforts = ""             // computed: effort levels the model accepts, "" = any
-    var parallel = ""                 // "" = llama.cpp auto | N slots (-np)
-    var profile = "balanced"
-
-    static let defaultKeys: [(key: String, value: KeyPath<ServerConfig, String>)] = [
-        ("PORT", \.port),
-        ("CONTEXT", \.context),
-        ("HOST", \.host),
-        ("API_KEY", \.apiKey),
-        ("NGL", \.ngl),
-        ("FA", \.fa),
-        ("CTK", \.ctk),
-        ("CTV", \.ctv),
-        ("THREADS", \.threads),
-        ("BATCH_SIZE", \.batchSize),
-        ("UBATCH_SIZE", \.ubatchSize),
-        ("PROFILE", \.profile),
-        ("MODEL_LABEL", \.modelLabel),
-        ("MODEL_REPO", \.modelRepo),
-        ("MODEL_FILE", \.modelFile),
-        ("MODEL_PATH", \.modelPath),
-    ]
-}
-
 // MARK: - Config Manager
 
 final class ConfigManager {
@@ -61,16 +11,6 @@ final class ConfigManager {
     private let startScriptPath = "\(NSHomeDirectory())/.local/bin/llama-server-start.sh"
     private let startScriptHashPath = "\(NSHomeDirectory())/.config/llama/.start-script.sha256"
     let localConfigPath = "\(NSHomeDirectory())/.config/llama/server.local.conf"
-
-    /// Keys this app writes to server.conf. Any other KEY=… line (for example a
-    /// user's EXTRA_ARGS, or LLAMA_VERSION written by install-llama.sh) is
-    /// preserved when the file is rewritten.
-    static let managedKeys: Set<String> = [
-        "MODEL_LABEL", "MODEL_REPO", "MODEL_FILE", "MODEL_PATH", "PORT", "CONTEXT",
-        "HOST", "API_KEY", "NGL", "FA", "CTK", "CTV", "THREADS", "BATCH_SIZE",
-        "UBATCH_SIZE", "CACHE_REUSE", "MLOCK", "THREADS_BATCH", "REASONING_EFFORT",
-        "REASONING_BUDGET", "MTP", "MTP_DRAFT", "MODEL_HAS_MTP", "MODEL_EFFORTS", "PARALLEL", "PROFILE",
-    ]
 
     /// SHA-256 of start scripts shipped by LlamaMate (v2.4.0 …). An installed
     /// script matching one of these is an unmodified older copy and is replaced
@@ -84,105 +24,13 @@ final class ConfigManager {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Lines of the current server.conf whose key LlamaMate does not manage,
-    /// returned verbatim (including an optional leading `export `).
-    private func unmanagedLines() -> [String] {
-        guard let content = try? String(contentsOfFile: configPath, encoding: .utf8) else { return [] }
-        var kept: [String] = []
-        for line in content.components(separatedBy: .newlines) {
-            var t = line.trimmingCharacters(in: .whitespaces)
-            if t.isEmpty || t.hasPrefix("#") { continue }
-            if t.hasPrefix("export ") { t = String(t.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
-            guard let eq = t.firstIndex(of: "=") else { continue }
-            let key = String(t[t.startIndex..<eq])
-            let isIdentifier = !key.isEmpty
-                && key.allSatisfy({ $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) })
-                && !(key.first?.isNumber ?? true)
-            if isIdentifier && !Self.managedKeys.contains(key) {
-                kept.append(line)
-            }
-        }
-        return kept
-    }
-
     // MARK: Read
 
-    /// Inverse of `q(_:)` — unwraps a bash double-quoted value and unescapes
-    /// \\ \" \$ \`. Falls back to stripping quotes for legacy unquoted confs.
-    private static func unquote(_ s: String) -> String {
-        let t = s.trimmingCharacters(in: .whitespaces)
-        guard t.count >= 2, t.hasPrefix("\""), t.hasSuffix("\"") else {
-            return t.replacingOccurrences(of: "\"", with: "")
-        }
-        let inner = String(t.dropFirst().dropLast())
-        var out = ""
-        var i = inner.startIndex
-        while i < inner.endIndex {
-            if inner[i] == "\\" {
-                let n = inner.index(after: i)
-                if n < inner.endIndex, "\\\"$`".contains(inner[n]) {
-                    out.append(inner[n]); i = inner.index(after: n); continue
-                }
-            }
-            out.append(inner[i]); i = inner.index(after: i)
-        }
-        return out
-    }
-
     func read() -> ServerConfig {
-        var config = ServerConfig()
-        guard let content = try? String(contentsOfFile: configPath, encoding: .utf8) else { return config }
-        for line in content.components(separatedBy: .newlines) {
-            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            guard parts.count == 2 else { continue }
-            let raw = Self.unquote(parts[1])
-            switch parts[0] {
-            case "PORT":        config.port = raw
-            case "CONTEXT":     config.context = raw
-            case "HOST":        config.host = raw
-            case "API_KEY":     config.apiKey = raw
-            case "NGL":         config.ngl = raw
-            case "FA":          config.fa = raw
-            case "CTK":         config.ctk = raw
-            case "CTV":         config.ctv = raw
-            case "THREADS":     config.threads = raw
-            case "BATCH_SIZE":  config.batchSize = raw
-            case "UBATCH_SIZE": config.ubatchSize = raw
-            case "CACHE_REUSE": config.cacheReuse = raw
-            case "MLOCK":       config.mlock = raw
-            case "THREADS_BATCH": config.threadsBatch = raw
-            case "REASONING_EFFORT": config.reasoningEffort = raw
-            case "REASONING_BUDGET": config.reasoningBudget = raw
-            case "MTP":         config.mtp = raw
-            case "MTP_DRAFT":   config.mtpDraft = raw
-            case "MODEL_HAS_MTP": config.modelHasMTP = raw
-            case "MODEL_EFFORTS": config.modelEfforts = raw
-            case "PARALLEL":    config.parallel = raw
-            case "PROFILE":     config.profile = raw
-            case "MODEL_LABEL": config.modelLabel = raw
-            case "MODEL_REPO":  config.modelRepo = raw
-            case "MODEL_FILE":  config.modelFile = raw
-            case "MODEL_PATH":  config.modelPath = raw
-            default: break
-            }
-        }
-        return config
+        ServerConfig(fileContent: (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? "")
     }
 
     // MARK: Write server.conf
-
-    /// Escapes a value so it is a safe bash double-quoted string when the conf
-    /// is `source`d: backslash first, then `"`, `$` and backtick; newlines
-    /// removed so a value can never span lines.
-    private func q(_ s: String) -> String {
-        var v = s.replacingOccurrences(of: "\r", with: "")
-        v = v.replacingOccurrences(of: "\n", with: " ")
-        v = v.replacingOccurrences(of: "\\", with: "\\\\")
-        v = v.replacingOccurrences(of: "\"", with: "\\\"")
-        v = v.replacingOccurrences(of: "$", with: "\\$")
-        v = v.replacingOccurrences(of: "`", with: "\\`")
-        return v
-    }
 
     /// Re-detects model features (MTP heads, reasoning-effort levels) for the configured model and
     /// rewrites server.conf only if the stored value is stale — e.g. after the
@@ -214,41 +62,9 @@ final class ConfigManager {
         var config = config
         config.modelHasMTP = Self.detectMTP(modelPath: config.modelPath)
         config.modelEfforts = Self.detectEfforts(modelPath: config.modelPath)
-        let content = """
-        # llama.cpp — generated by LlamaMate
-        MODEL_LABEL="\(q(config.modelLabel))"
-        MODEL_REPO="\(q(config.modelRepo))"
-        MODEL_FILE="\(q(config.modelFile))"
-        MODEL_PATH="\(q(config.modelPath))"
-        PORT="\(q(config.port))"
-        CONTEXT="\(q(config.context))"
-        HOST="\(q(config.host))"
-        API_KEY="\(q(config.apiKey))"
-        NGL="\(q(config.ngl))"
-        FA="\(q(config.fa))"
-        CTK="\(q(config.ctk))"
-        CTV="\(q(config.ctv))"
-        THREADS="\(q(config.threads))"
-        BATCH_SIZE="\(q(config.batchSize))"
-        UBATCH_SIZE="\(q(config.ubatchSize))"
-        CACHE_REUSE="\(q(config.cacheReuse))"
-        MLOCK="\(q(config.mlock))"
-        THREADS_BATCH="\(q(config.threadsBatch))"
-        REASONING_EFFORT="\(q(config.reasoningEffort))"
-        REASONING_BUDGET="\(q(config.reasoningBudget))"
-        MTP="\(q(config.mtp))"
-        MTP_DRAFT="\(q(config.mtpDraft))"
-        MODEL_HAS_MTP="\(q(config.modelHasMTP))"
-        MODEL_EFFORTS="\(q(config.modelEfforts))"
-        PARALLEL="\(q(config.parallel))"
-        PROFILE="\(q(config.profile))"
-        """
-        let preserved = unmanagedLines()
-        let fullContent = preserved.isEmpty
-            ? content + "\n"
-            : content + "\n\n# ── Preserved (not managed by LlamaMate) ──\n" + preserved.joined(separator: "\n") + "\n"
+        let current = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
         try FileManager.default.createDirectory(atPath: (configPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        try fullContent.write(toFile: configPath, atomically: true, encoding: .utf8)
+        try config.fileContent(replacing: current).write(toFile: configPath, atomically: true, encoding: .utf8)
         // server.conf may hold an API key — keep it owner-only.
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configPath)
         if let backup = try writeStartScript() {
@@ -348,7 +164,7 @@ final class ConfigManager {
         var value = ""
         for line in content.components(separatedBy: .newlines) {
             guard let rhs = Self.extraArgsAssignment(line) else { continue }
-            value = Self.unquote(rhs)
+            value = ShellQuoting.unquote(rhs)
         }
         return value
     }
@@ -378,7 +194,7 @@ final class ConfigManager {
         var lines = content.components(separatedBy: "\n")
         if lines.last == "" { lines.removeLast() }
 
-        let assignment = "EXTRA_ARGS=\"\(q(value))\""
+        let assignment = "EXTRA_ARGS=\"\(ShellQuoting.escape(value))\""
         var replaced = false
         lines = lines.compactMap { line in
             guard Self.extraArgsAssignment(line) != nil else { return line }
