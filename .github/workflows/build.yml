@@ -47,6 +47,12 @@ jobs:
           swiftc ../../Sources/llmctl/ShellProfile.swift ../../Sources/llmctl/FileHash.swift main.swift -o "$RUNNER_TEMP/profile-test"
           "$RUNNER_TEMP/profile-test" ../../../install-llama.sh
 
+      - name: Settings tests
+        run: |
+          set -euo pipefail
+          swiftc llamamate/Sources/llmctl/ServerConfig.swift llamamate/Tests/config/main.swift -o "$RUNNER_TEMP/config-test"
+          "$RUNNER_TEMP/config-test" "$PWD"
+
       - name: Build app (universal)
         run: cd llamamate && ./build.sh
 

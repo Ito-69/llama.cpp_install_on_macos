@@ -118,33 +118,6 @@ final class ModelManager {
         try ConfigManager.shared.apply(config)
     }
 
-    // MARK: Save Settings
-
-    func saveSettings(ngl: String, fa: String, ctk: String, ctv: String, threads: String, batchSize: String, context: String, port: String, host: String, apiKey: String, cacheReuse: String, mlock: String, threadsBatch: String, reasoningEffort: String, reasoningBudget: String, mtp: String, mtpDraft: String, parallel: String, profile: String, forceRestart: Bool = false) throws {
-        var config = ConfigManager.shared.read()
-        config.ngl = ngl
-        config.fa = fa
-        config.ctk = ctk
-        config.ctv = ctv
-        config.threads = threads
-        config.batchSize = batchSize
-        // ubatchSize is intentionally left as read from the config (no UI yet).
-        config.context = context
-        config.port = port
-        config.host = host
-        config.apiKey = apiKey
-        config.cacheReuse = cacheReuse
-        config.mlock = mlock
-        config.threadsBatch = threadsBatch
-        config.reasoningEffort = reasoningEffort
-        config.reasoningBudget = reasoningBudget
-        config.mtp = mtp
-        config.mtpDraft = mtpDraft
-        config.parallel = parallel
-        config.profile = profile
-        try ConfigManager.shared.apply(config, forceRestart: forceRestart)
-    }
-
     // MARK: Download
 
     /// Free-space override for tests (bytes). When set, used instead of the

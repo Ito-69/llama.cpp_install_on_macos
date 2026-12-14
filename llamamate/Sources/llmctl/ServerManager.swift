@@ -24,38 +24,15 @@ final class ServerManager {
     private(set) var state: ServerState = .stopped
     private(set) var portBusy = false
     var isRunning: Bool { state == .running }
-    private(set) var apiKey = ""
-    private(set) var modelLabel = ""
-    private(set) var modelRepo = ""
-    private(set) var modelFile = ""
-    private(set) var modelPath = ""
-    private(set) var port = "8080"
-    private(set) var host = "0.0.0.0"
-    private(set) var context = "8192"
-    private(set) var ngl = "99"
-    private(set) var fa = "1"
-    private(set) var ctk = "q8_0"
-    private(set) var ctv = "q8_0"
-    private(set) var threads = "0"
-    private(set) var batchSize = "2048"
-    private(set) var ubatchSize = "512"
-    private(set) var cacheReuse = "256"
-    private(set) var mlock = "0"
-    private(set) var threadsBatch = ""
-    private(set) var reasoningEffort = "default"
-    private(set) var reasoningBudget = ""
-    private(set) var mtp = "auto"
-    private(set) var mtpDraft = "4"
-    private(set) var modelHasMTP = "0"
-    private(set) var parallel = ""
-    private(set) var profile = "balanced"
+    /// The settings the server uses (server.conf, read by `reloadConfig`).
+    private(set) var config = ServerConfig()
 
     var onStatusChange: (() -> Void)?
 
-    var webUIURL: String { "http://127.0.0.1:\(port)" }
+    var webUIURL: String { "http://127.0.0.1:\(config.port)" }
 
     init() {
-        loadConfig()
+        reloadConfig()
     }
 
     static func isAppleSilicon() -> Bool {
@@ -65,42 +42,6 @@ final class ServerManager {
         return hw != 0
     }
 
-    func applyProfile(_ profile: String) {
-        self.profile = profile
-        let isAS = ServerManager.isAppleSilicon()
-        switch profile {
-        case "fast":
-            ngl = isAS ? "99" : "1"
-            fa = isAS ? "1" : "0"
-            ctk = isAS ? "q8_0" : "f16"
-            ctv = isAS ? "q8_0" : "f16"
-            batchSize = "2048"
-            ubatchSize = "512"
-        case "balanced":
-            ngl = isAS ? "99" : "0"
-            fa = isAS ? "1" : "0"
-            ctk = isAS ? "q8_0" : "f16"
-            ctv = isAS ? "q8_0" : "f16"
-            batchSize = "2048"
-            ubatchSize = "512"
-        case "accurate":
-            ngl = isAS ? "99" : "0"
-            fa = "0"
-            ctk = "f16"
-            ctv = "f16"
-            batchSize = "2048"
-            ubatchSize = "512"
-        default:
-            break
-        }
-        if isAS {
-            var pcores: Int32 = 0
-            var size = MemoryLayout<Int32>.size
-            sysctlbyname("hw.perflevel0.logicalcpu", &pcores, &size, nil, 0)
-            if pcores > 0 { threads = String(pcores) }
-        }
-    }
-
     static func perfLevelCores() -> Int {
         var pcores: Int32 = 0
         var size = MemoryLayout<Int32>.size
@@ -108,41 +49,12 @@ final class ServerManager {
         return Int(pcores)
     }
 
-    private func loadConfig() {
-        let config = ConfigManager.shared.read()
-        modelLabel = config.modelLabel
-        modelRepo = config.modelRepo
-        modelFile = config.modelFile
-        modelPath = config.modelPath
-        port = config.port
-        context = config.context
-        host = config.host
-        ngl = config.ngl
-        fa = config.fa
-        ctk = config.ctk
-        ctv = config.ctv
-        threads = config.threads
-        batchSize = config.batchSize
-        ubatchSize = config.ubatchSize.isEmpty ? "512" : config.ubatchSize
-        cacheReuse = config.cacheReuse
-        mlock = config.mlock
-        threadsBatch = config.threadsBatch
-        reasoningEffort = config.reasoningEffort.isEmpty ? "default" : config.reasoningEffort
-        reasoningBudget = config.reasoningBudget
-        mtp = config.mtp.isEmpty ? "auto" : config.mtp
-        mtpDraft = config.mtpDraft.isEmpty ? "4" : config.mtpDraft
-        modelHasMTP = config.modelHasMTP
-        parallel = config.parallel
-        profile = config.profile
-        apiKey = config.apiKey
-    }
-
     /// Polls the server's /health endpoint off the main thread and reports the
     /// resulting state. /health is unauthenticated in llama.cpp, so this works
     /// regardless of whether an API key is configured. onStatusChange fires on
     /// the main thread only when the state actually changes.
     func checkStatus() {
-        guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return }
+        guard let url = URL(string: "http://127.0.0.1:\(config.port)/health") else { return }
         let task = healthSession.dataTask(with: url) { [weak self] _, response, _ in
             guard let self = self else { return }
             // Classify off-main, then mutate/read all shared state on main only.
@@ -182,7 +94,7 @@ final class ServerManager {
         guard fm.isExecutableFile(atPath: home + "/.local/bin/llama-server"),
               fm.fileExists(atPath: CONFIG_PATH) else { return false }
         if !fm.fileExists(atPath: startScript) {
-            try? ConfigManager.shared.writeStartScript()
+            _ = try? ConfigManager.shared.writeStartScript()
         }
 
         let plist: [String: Any] = [
@@ -257,11 +169,11 @@ final class ServerManager {
 
     /// Re-reads server.conf without touching the running server.
     func reloadConfig() {
-        loadConfig()
+        config = ConfigManager.shared.read()
     }
 
     func reloadConfigAndRestart() {
-        loadConfig()
+        reloadConfig()
         restartServer()
     }
 

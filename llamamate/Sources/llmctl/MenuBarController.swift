@@ -84,7 +84,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         // Title
         let titleText: String
         if server.portBusy {
-            titleText = "Port \(server.port) is used by another app"
+            titleText = "Port \(server.config.port) is used by another app"
         } else {
             switch server.state {
             case .running: titleText = "llama.cpp — running"
@@ -97,8 +97,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(title)
 
         // Model
-        if !server.modelLabel.isEmpty {
-            let model = NSMenuItem(title: server.modelLabel, action: nil, keyEquivalent: "")
+        if !server.config.modelLabel.isEmpty {
+            let model = NSMenuItem(title: server.config.modelLabel, action: nil, keyEquivalent: "")
             model.isEnabled = false
             menu.addItem(model)
         }

@@ -262,7 +262,7 @@ final class ModelsWindowController: NSObject, NSWindowDelegate {
             return
         }
         ServerManager.shared.checkStatus()
-        let s = ServerManager.shared
+        let s = ServerManager.shared.config
         // Strip trailing "(~X.X GB)" from label so we don't double-print size
         var label = s.modelLabel
         if let r = label.range(of: #"\s*\(~[\d.]+ GB\)$"#, options: .regularExpression) {
@@ -276,7 +276,7 @@ final class ModelsWindowController: NSObject, NSWindowDelegate {
         } else {
             sizeStr = ""
         }
-        let status = s.isRunning ? "running" : "stopped"
+        let status = ServerManager.shared.isRunning ? "running" : "stopped"
         headerLabel.stringValue = "Active: \(label.isEmpty ? "—" : label)\(sizeStr) — \(status)"
     }
 
