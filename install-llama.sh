@@ -25,8 +25,9 @@
 #   --no-github-check   skip GitHub check in --status
 #   --list-models       list available model presets
 #   --choose-model      interactive model selection
-#   --model PRESET      qwen14 | qwen7 | llama8 | qwen32
+#   --model PRESET      qwen4b | qwen9b | gptoss20 | qwen27 | qwen38 | coder30
 #   --update            update from a new archive (no model download)
+#   --rollback          go back to the llama.cpp build used before the last update
 #   --install-agent     install LaunchAgent (auto-start at login)
 #   --uninstall-agent   remove LaunchAgent
 #   --skip-download     skip model download
@@ -66,6 +67,8 @@ LOCAL_LIB="${HOME}/.local/lib"
 MODELS_DIR="${HOME}/models"
 CONFIG_DIR="${HOME}/.config/llama"
 CONFIG_FILE="${CONFIG_DIR}/server.conf"
+# The build replaced by the last update, kept for --rollback.
+PREVIOUS_DIR="${HOME}/Library/Application Support/LlamaMate/previous-llama"
 LAUNCH_AGENT_LABEL="com.llama.cpp.server"
 LAUNCH_AGENT_PLIST="${HOME}/Library/LaunchAgents/${LAUNCH_AGENT_LABEL}.plist"
 START_SCRIPT="${HOME}/.local/bin/llama-server-start.sh"
@@ -92,6 +95,7 @@ MODE_STATUS=0
 MODE_CHECK_UPDATE=0
 MODE_DOWNLOAD_UPDATE=0
 MODE_UPGRADE=0
+MODE_ROLLBACK=0
 SKIP_GITHUB_CHECK=0
 MODE_CHOOSE_MODEL=0
 MODE_LIST_MODELS=0
@@ -104,23 +108,34 @@ UNINSTALL_AGENT=0
 RUN_MAIN=1
 MODEL_PRESET=""
 
-MODEL_REPO="bartowski/Qwen2.5-7B-Instruct-GGUF"
-MODEL_FILE="Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+# Default model: what fits this Mac. An existing server.conf overrides it.
+if [[ "$(sysctl -n hw.memsize 2>/dev/null || echo 0)" -ge 17179869184 ]]; then
+  DEFAULT_PRESET="qwen9b"
+  MODEL_LABEL="Qwen3.5 9B Q4_K_M (~5.7 GB)"
+  MODEL_REPO="unsloth/Qwen3.5-9B-GGUF"
+  MODEL_FILE="Qwen3.5-9B-Q4_K_M.gguf"
+else
+  DEFAULT_PRESET="qwen4b"
+  MODEL_LABEL="Qwen3.5 4B Q4_K_M (~2.7 GB)"
+  MODEL_REPO="unsloth/Qwen3.5-4B-GGUF"
+  MODEL_FILE="Qwen3.5-4B-Q4_K_M.gguf"
+fi
 MODEL_PATH="${MODELS_DIR}/${MODEL_FILE}"
-MODEL_LABEL="Qwen2.5 7B Q4_K_M (~4.7 GB)"
 
 # ── Argument parsing ───────────────────────────────────────────────────────────
 usage() {
-  sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
+  awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"
   exit 0
 }
 
+CLI_PORT=""; CLI_CONTEXT=""; CLI_MODEL_REPO=""; CLI_MODEL_FILE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --status)         MODE_STATUS=1; RUN_MAIN=0 ;;
     --check-update)   MODE_CHECK_UPDATE=1; RUN_MAIN=0 ;;
     --download-update) MODE_DOWNLOAD_UPDATE=1; RUN_MAIN=0 ;;
     --upgrade)         MODE_UPGRADE=1; RUN_MAIN=0 ;;
+    --rollback)        MODE_ROLLBACK=1; RUN_MAIN=0 ;;
     --no-github-check) SKIP_GITHUB_CHECK=1 ;;
     --list-models)    MODE_LIST_MODELS=1; RUN_MAIN=0 ;;
     --choose-model)   MODE_CHOOSE_MODEL=1 ;;
@@ -131,10 +146,10 @@ while [[ $# -gt 0 ]]; do
     --skip-download)  SKIP_DOWNLOAD=1 ;;
     --skip-server)    SKIP_SERVER=1 ;;
     --install-only)   SKIP_DOWNLOAD=1; SKIP_SERVER=1 ;;
-    --port)           [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--port must be a number"; PORT="$2"; shift ;;
-    --context)        [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--context must be a number"; CONTEXT="$2"; shift ;;
-    --model-repo)     MODEL_REPO="$2"; shift ;;
-    --model-file)     MODEL_FILE="$2"; MODEL_PATH="${MODELS_DIR}/${MODEL_FILE}"; MODEL_HAS_MTP_RESET=1; shift ;;
+    --port)           [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--port must be a number"; PORT="$2"; CLI_PORT="$2"; shift ;;
+    --context)        [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--context must be a number"; CONTEXT="$2"; CLI_CONTEXT="$2"; shift ;;
+    --model-repo)     MODEL_REPO="$2"; CLI_MODEL_REPO="$2"; shift ;;
+    --model-file)     MODEL_FILE="$2"; CLI_MODEL_FILE="$2"; MODEL_PATH="${MODELS_DIR}/${MODEL_FILE}"; MODEL_HAS_MTP_RESET=1; shift ;;
     -h|--help)        usage ;;
     *)                die "Unknown argument: $1 (use --help)" ;;
   esac
@@ -264,6 +279,14 @@ load_config() {
   [[ -f "$CONFIG_FILE" ]] || return 0
   # shellcheck disable=SC1090
   source "$CONFIG_FILE"
+  # Options given on the command line win over the saved configuration.
+  PORT="${CLI_PORT:-$PORT}"
+  CONTEXT="${CLI_CONTEXT:-$CONTEXT}"
+  MODEL_REPO="${CLI_MODEL_REPO:-$MODEL_REPO}"
+  if [[ -n "${CLI_MODEL_FILE:-}" ]]; then
+    MODEL_FILE="$CLI_MODEL_FILE"
+    MODEL_LABEL="$CLI_MODEL_FILE"
+  fi
   sync_model_path
 }
 
@@ -370,33 +393,59 @@ apply_model_preset() {
   local preset
   preset="$(echo "$1" | tr '[:upper:]' '[:lower:]')"
   case "$preset" in
-    1|qwen14)
-      MODEL_LABEL="Qwen2.5 14B Q4_K_M (~8.4 GB)"
-      MODEL_REPO="bartowski/Qwen2.5-14B-Instruct-GGUF"
-      MODEL_FILE="Qwen2.5-14B-Instruct-Q4_K_M.gguf"
+    1|qwen4b)
+      MODEL_LABEL="Qwen3.5 4B Q4_K_M (~2.7 GB)"
+      MODEL_REPO="unsloth/Qwen3.5-4B-GGUF"
+      MODEL_FILE="Qwen3.5-4B-Q4_K_M.gguf"
       ;;
-    2|qwen7)
+    2|qwen9b)
+      MODEL_LABEL="Qwen3.5 9B Q4_K_M (~5.7 GB)"
+      MODEL_REPO="unsloth/Qwen3.5-9B-GGUF"
+      MODEL_FILE="Qwen3.5-9B-Q4_K_M.gguf"
+      ;;
+    3|gptoss20)
+      MODEL_LABEL="gpt-oss 20B Q4_K_M (~11.6 GB)"
+      MODEL_REPO="unsloth/gpt-oss-20b-GGUF"
+      MODEL_FILE="gpt-oss-20b-Q4_K_M.gguf"
+      ;;
+    4|qwen27)
+      MODEL_LABEL="Qwen3.6 27B MTP Q4_K_M (~17.1 GB)"
+      MODEL_REPO="unsloth/Qwen3.6-27B-MTP-GGUF"
+      MODEL_FILE="Qwen3.6-27B-Q4_K_M.gguf"
+      ;;
+    5|qwen38)
+      MODEL_LABEL="Qwen3.8 27B Q4_K_M (~19.4 GB)"
+      MODEL_REPO="ggml-org/Qwen3.8-27B-GGUF"
+      MODEL_FILE="Qwen3.8-27B-Q4_K_M.gguf"
+      ;;
+    6|coder30)
+      MODEL_LABEL="Qwen3 Coder 30B A3B Q4_K_M (~18.6 GB)"
+      MODEL_REPO="unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF"
+      MODEL_FILE="Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf"
+      ;;
+    # Older presets: no longer listed, still accepted.
+    qwen7)
       MODEL_LABEL="Qwen2.5 7B Q4_K_M (~4.7 GB)"
       MODEL_REPO="bartowski/Qwen2.5-7B-Instruct-GGUF"
       MODEL_FILE="Qwen2.5-7B-Instruct-Q4_K_M.gguf"
       ;;
-    3|llama8)
+    qwen14)
+      MODEL_LABEL="Qwen2.5 14B Q4_K_M (~8.4 GB)"
+      MODEL_REPO="bartowski/Qwen2.5-14B-Instruct-GGUF"
+      MODEL_FILE="Qwen2.5-14B-Instruct-Q4_K_M.gguf"
+      ;;
+    llama8)
       MODEL_LABEL="Llama 3.1 8B Q4_K_M (~5 GB)"
       MODEL_REPO="bartowski/Meta-Llama-3.1-8B-Instruct-GGUF"
       MODEL_FILE="Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
       ;;
-    4|qwen32)
+    qwen32)
       MODEL_LABEL="Qwen2.5 32B Q4_K_M (~19 GB)"
       MODEL_REPO="bartowski/Qwen2.5-32B-Instruct-GGUF"
       MODEL_FILE="Qwen2.5-32B-Instruct-Q4_K_M.gguf"
       ;;
-    5|qwen38)
-      MODEL_LABEL="Qwen3.8 27B Q4_K_M (~19 GB)"
-      MODEL_REPO="ggml-org/Qwen3.8-27B-GGUF"
-      MODEL_FILE="Qwen3.8-27B-Q4_K_M.gguf"
-      ;;
     *)
-      die "Unknown preset: $1. Use: qwen14 | qwen7 | llama8 | qwen32 | qwen38  (or --list-models)"
+      die "Unknown preset: $1. Use: qwen4b | qwen9b | gptoss20 | qwen27 | qwen38 | coder30  (or --list-models)"
       ;;
   esac
   sync_model_path
@@ -408,15 +457,17 @@ list_models_catalog() {
   echo ""
   echo "Available models (--model PRESET):"
   echo ""
-  echo "  qwen14  (1)  Qwen2.5 14B Q4_K_M   ~8.4 GB  — balanced (recommended)"
-  echo "  qwen7   (2)  Qwen2.5 7B Q4_K_M    ~4.7 GB  — faster"
-  echo "  llama8  (3)  Llama 3.1 8B Q4_K_M  ~5 GB    — fast"
-  echo "  qwen32  (4)  Qwen2.5 32B Q4_K_M   ~19 GB   — strong 32B (24 GB RAM)"
-  echo "  qwen38  (5)  Qwen3.8 27B Q4_K_M   ~19 GB   — latest Qwen 3.8 (24 GB RAM)"
+  echo "  qwen4b    (1)  Qwen3.5 4B           ~2.7 GB  — 8 GB Macs"
+  echo "  qwen9b    (2)  Qwen3.5 9B           ~5.7 GB  — best all-rounder, 16 GB+"
+  echo "  gptoss20  (3)  gpt-oss 20B         ~11.6 GB  — reasoning levels, 24 GB+"
+  echo "  qwen27    (4)  Qwen3.6 27B (MTP)   ~17.1 GB  — faster replies with MTP, 24 GB+"
+  echo "  qwen38    (5)  Qwen3.8 27B         ~19.4 GB  — code and reasoning, 32 GB+"
+  echo "  coder30   (6)  Qwen3 Coder 30B A3B ~18.6 GB  — coding agents, 32 GB+"
+  echo ""
+  echo "Recommended for this Mac: ${DEFAULT_PRESET}. More models: LlamaMate → Models…"
   echo ""
   echo "Examples:"
-  echo "  ./install-llama.sh --model qwen7"
-  echo "  ./install-llama.sh --model qwen38"
+  echo "  ./install-llama.sh --model ${DEFAULT_PRESET}"
   echo "  ./install-llama.sh --choose-model"
   echo ""
 }
@@ -425,10 +476,10 @@ choose_model_interactive() {
   local choice
   list_models_catalog
   if [[ ! -t 0 ]]; then
-    die "Interactive selection requires a TTY. Use: --model qwen14"
+    die "Interactive selection requires a TTY. Use: --model ${DEFAULT_PRESET}"
   fi
-  read -r -p "Choose [1-5] or preset name (qwen14): " choice
-  choice="${choice:-1}"
+  read -r -p "Choose [1-6] or preset name (${DEFAULT_PRESET}): " choice
+  choice="${choice:-$DEFAULT_PRESET}"
   apply_model_preset "$choice"
   save_config
 }
@@ -597,6 +648,41 @@ github_release_url() {
   echo "https://github.com/${GITHUB_REPO}/releases/download/${tag}/${asset}"
 }
 
+# True if FILE has the expected SHA-256. An empty EXPECTED means the server
+# published no checksum: warn, but accept.
+checksum_ok() {
+  local file="$1" expected="$2"
+  if [[ -z "$expected" ]]; then
+    warn "No published checksum for $(basename "$file" .part) — skipping verification."
+    return 0
+  fi
+  info "Verifying checksum …"
+  [[ "$(shasum -a 256 "$file" | awk '{print $1}')" == "$expected" ]]
+}
+
+# SHA-256 GitHub publishes for a release asset ("" if unavailable).
+github_asset_sha256() {
+  local tag="$1" asset="$2"
+  curl -fsSL --connect-timeout 8 --max-time 25 -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/${GITHUB_REPO}/releases/tags/${tag}" 2>/dev/null \
+    | tr ',{' '\n\n' \
+    | awk -v asset="$asset" '
+        /^[[:space:]]*"name"[[:space:]]*:/ { cur = $0; sub(/^[^:]*:[[:space:]]*"/, "", cur); sub(/".*/, "", cur) }
+        /^[[:space:]]*"digest"[[:space:]]*:/ && cur == asset && match($0, /sha256:[0-9a-f]+/) {
+          if (!done) print substr($0, RSTART + 7, RLENGTH - 7); done = 1 }' || true
+}
+
+# SHA-256 Hugging Face publishes for a file ("" if unavailable).
+# Usage: hf_file_sha256 URL [curl auth args…]
+hf_file_sha256() {
+  local url="$1" etag
+  shift
+  etag="$(curl -sI --connect-timeout 8 --max-time 25 "$@" "$url" 2>/dev/null \
+    | tr -d '\r"' | awk 'tolower($1) == "x-linked-etag:" { print $2; exit }' || true)"
+  [[ "$etag" =~ ^[0-9a-f]{64}$ ]] && echo "$etag"
+  return 0
+}
+
 tag_build_number() {
   echo "$1" | tr -d 'bB' | grep -oE '^[0-9]+' || echo "0"
 }
@@ -674,7 +760,14 @@ Check your internet connection or visit: https://github.com/${GITHUB_REPO}/relea
 
   info "Downloading ${latest_tag} for $(get_system_arch) …"
   warn "The file may be hundreds of MB — please wait…"
-  curl -fL --progress-bar -o "$dest" "$url" || die "Download failed: ${url}"
+  # Only a complete, verified archive gets its final name.
+  rm -f "${dest}.part"
+  curl -fL --progress-bar -o "${dest}.part" "$url" || { rm -f "${dest}.part"; die "Download failed: ${url}"; }
+  if ! checksum_ok "${dest}.part" "$(github_asset_sha256 "$latest_tag" "$asset")"; then
+    rm -f "${dest}.part"
+    die "Checksum mismatch for ${asset}. The download was deleted; nothing was installed. Try again."
+  fi
+  mv -f "${dest}.part" "$dest"
   ok "Downloaded: ${dest}"
   print_update_next_steps "${latest_tag}"
 }
@@ -820,40 +913,188 @@ Or run with --download-update to fetch the latest from GitHub."
 }
 
 # ── Stop running server ────────────────────────────────────────────────────────
-stop_llama_server() {
-  local pid
-  if ! pgrep -x llama-server >/dev/null 2>&1; then
-    return 0
-  fi
-  info "Stopping running llama-server …"
-  pkill -x llama-server 2>/dev/null || pkill -f llama-server 2>/dev/null || true
-  sleep 2
-  if pgrep -x llama-server >/dev/null 2>&1; then
-    warn "Force stopping (kill -9) …"
-    pkill -9 -x llama-server 2>/dev/null || true
-    sleep 1
-  fi
-  if lsof -i ":${PORT}" -sTCP:LISTEN >/dev/null 2>&1; then
-    pid="$(lsof -t -i ":${PORT}" -sTCP:LISTEN 2>/dev/null | head -1)"
-    [[ -n "$pid" ]] && kill -9 "$pid" 2>/dev/null || true
-    sleep 1
-  fi
-  pgrep -x llama-server >/dev/null 2>&1 && warn "llama-server may still be running" || ok "llama-server stopped"
+# PIDs of llama-server processes running from our own install. Other copies
+# (Homebrew's llama.cpp, other apps) are never touched.
+our_server_pids() {
+  local pid exe ours
+  ours="$(cd -P "$LOCAL_BIN" 2>/dev/null && pwd)/llama-server"
+  for pid in $(pgrep -x llama-server 2>/dev/null || true); do
+    exe="$(lsof -a -p "$pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -1 || true)"
+    if [[ "$exe" == "$ours" ]]; then echo "$pid"; fi
+  done
 }
 
-# ── Remove old binaries (during update) ────────────────────────────────────────
-cleanup_old_install() {
-  local f base
-  info "Removing old installation …"
-  for f in "${LOCAL_BIN}"/llama-*; do
-    [[ -e "$f" ]] || continue
-    base="$(basename "$f")"
-    [[ "$base" == "llama-server-start.sh" ]] && continue
-    rm -f "$f"
+# "name (PID n)" of a program other than our server listening on PORT, or "".
+foreign_port_owner() {
+  local pid
+  pid="$(lsof -nP -t -iTCP:"${PORT}" -sTCP:LISTEN 2>/dev/null | head -1 || true)"
+  [[ -n "$pid" ]] || return 0
+  if [[ " $(our_server_pids | tr '\n' ' ') " != *" ${pid} "* ]]; then
+    echo "$(basename "$(ps -p "$pid" -o comm= 2>/dev/null || echo unknown)") (PID ${pid})"
+  fi
+}
+
+warn_if_port_taken() {
+  local owner
+  owner="$(foreign_port_owner)"
+  [[ -n "$owner" ]] || return 1
+  warn "Port ${PORT} is used by another program: ${owner}. It was left running."
+  warn "Close it, or choose another port in LlamaMate → Server Settings (or --port)."
+}
+
+AGENT_WAS_LOADED=0
+
+stop_llama_server() {
+  local pids i
+  # Unload the LaunchAgent first: its KeepAlive would restart the server.
+  if launch_agent_loaded; then
+    AGENT_WAS_LOADED=1
+    launchctl bootout "gui/$(id -u)/${LAUNCH_AGENT_LABEL}" 2>/dev/null || true
+    for i in 1 2 3 4 5 6 7 8 9 10; do launch_agent_loaded || break; sleep 1; done
+  fi
+  pids="$(our_server_pids)"
+  [[ -n "$pids" ]] || return 0
+  info "Stopping running llama-server …"
+  kill $pids 2>/dev/null || true
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [[ -n "$(our_server_pids)" ]] || break
+    sleep 1
   done
-  rm -f "${LOCAL_BIN}"/rpc-server 2>/dev/null || true
-  rm -f "${LOCAL_LIB}"/libggml*.dylib "${LOCAL_LIB}"/libllama*.dylib "${LOCAL_LIB}"/libmtmd*.dylib 2>/dev/null || true
-  ok "Old files removed"
+  pids="$(our_server_pids)"
+  if [[ -n "$pids" ]]; then
+    warn "Force stopping (kill -9) …"
+    kill -9 $pids 2>/dev/null || true
+    sleep 1
+  fi
+  if [[ -n "$(our_server_pids)" ]]; then warn "llama-server may still be running"; else ok "llama-server stopped"; fi
+}
+
+# launchd can refuse a bootstrap for a moment after a bootout, so retry.
+load_launch_agent() {
+  local i
+  launchctl enable "gui/$(id -u)/${LAUNCH_AGENT_LABEL}" 2>/dev/null || true
+  for i in 1 2 3 4 5; do
+    if launchctl bootstrap "gui/$(id -u)" "$LAUNCH_AGENT_PLIST" 2>/dev/null || launch_agent_loaded; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+# ── Replace an existing install, with rollback ─────────────────────────────────
+# Files of the installed llama.cpp build in DIR_BIN / DIR_LIB, one per line.
+# The start script and its user backups are not part of the build.
+build_files() {
+  local f
+  for f in "$1"/llama-* "$1"/rpc-server "$2"/libggml*.dylib "$2"/libllama*.dylib "$2"/libmtmd*.dylib; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    case "$(basename "$f")" in llama-server-start.sh*) continue ;; esac
+    echo "$f"
+  done
+}
+
+remove_installed_build() {
+  local f
+  build_files "$LOCAL_BIN" "$LOCAL_LIB" | while IFS= read -r f; do rm -f "$f"; done
+}
+
+ROLLBACK_ARMED=0
+BACKUP_COMPLETE=0
+
+# Moves the current build aside. Until finish_replace, any exit (error, die,
+# Ctrl-C) puts it back.
+begin_replace() {
+  local f
+  rm -rf "${PREVIOUS_DIR}.new"
+  mkdir -p "${PREVIOUS_DIR}.new/bin" "${PREVIOUS_DIR}.new/lib"
+  BACKUP_COMPLETE=0
+  ROLLBACK_ARMED=1
+  trap restore_on_exit EXIT
+  trap 'exit 130' INT TERM HUP
+  build_files "$LOCAL_BIN" "$LOCAL_LIB" | while IFS= read -r f; do
+    case "$f" in
+      *.dylib) mv "$f" "${PREVIOUS_DIR}.new/lib/" ;;
+      *)       mv "$f" "${PREVIOUS_DIR}.new/bin/" ;;
+    esac
+  done
+  BACKUP_COMPLETE=1
+}
+
+restore_on_exit() {
+  local rc=$?
+  [[ "$ROLLBACK_ARMED" -eq 1 ]] || return 0
+  ROLLBACK_ARMED=0
+  set +e
+  warn "Something went wrong — restoring the previous llama.cpp build …"
+  local f
+  # Files still in place are the new build only once the backup was complete;
+  # before that they are old files that had not been moved yet.
+  [[ "$BACKUP_COMPLETE" -eq 1 ]] && remove_installed_build
+  for f in "${PREVIOUS_DIR}.new/bin"/*; do [[ -e "$f" || -L "$f" ]] && mv -f "$f" "$LOCAL_BIN/"; done
+  for f in "${PREVIOUS_DIR}.new/lib"/*; do [[ -e "$f" || -L "$f" ]] && mv -f "$f" "$LOCAL_LIB/"; done
+  # Deletes the folder only if everything was moved back.
+  rmdir "${PREVIOUS_DIR}.new/bin" "${PREVIOUS_DIR}.new/lib" "${PREVIOUS_DIR}.new" 2>/dev/null
+  if build_runs "$LOCAL_BIN/llama-server" "$LOCAL_LIB"; then
+    ok "Previous build restored"
+  else
+    err "The previous build could not be restored. Run ./install-llama.sh --install-only"
+  fi
+  resume_launch_agent
+  [[ "$rc" -eq 0 ]] && rc=1
+  exit "$rc"
+}
+
+finish_replace() {
+  ROLLBACK_ARMED=0
+  trap - EXIT INT TERM HUP
+  rm -rf "$PREVIOUS_DIR"
+  mv "${PREVIOUS_DIR}.new" "$PREVIOUS_DIR"
+}
+
+# Loads the LaunchAgent again if stop_llama_server unloaded it.
+resume_launch_agent() {
+  [[ "$AGENT_WAS_LOADED" -eq 1 && -f "$LAUNCH_AGENT_PLIST" ]] || return 0
+  load_launch_agent || warn "Could not restart the server — use Start Server in LlamaMate."
+  AGENT_WAS_LOADED=0
+}
+
+# True if the llama-server binary $1 starts with the libraries in $2.
+build_runs() {
+  [[ -x "$1" ]] && DYLD_LIBRARY_PATH="$2" "$1" --version >/dev/null 2>&1
+}
+
+# Checks a new build before the installed one is touched.
+check_bundle_runs() {
+  local bundle="$1" f
+  xattr -dr com.apple.quarantine "$bundle" 2>/dev/null || true
+  build_runs "${bundle}/llama-server" "$bundle" && return 0
+  # Apple Silicon refuses unsigned binaries: sign and try once more.
+  for f in "${bundle}"/*.dylib "${bundle}"/llama-*; do
+    [[ -f "$f" ]] && codesign -s - --force "$f" 2>/dev/null || true
+  done
+  build_runs "${bundle}/llama-server" "$bundle" \
+    || die "This llama.cpp build does not start on this Mac ($(basename "$bundle")). Nothing was changed."
+}
+
+# Swaps the installed build with the one kept from the last update.
+rollback_build() {
+  local now
+  [[ -x "${PREVIOUS_DIR}/bin/llama-server" ]] || die "There is no previous llama.cpp build to go back to."
+  build_runs "${PREVIOUS_DIR}/bin/llama-server" "${PREVIOUS_DIR}/lib" || die "The previous build does not start. Nothing was changed."
+  load_config
+  stop_llama_server
+  begin_replace
+  mkdir -p "$LOCAL_BIN" "$LOCAL_LIB"
+  cp -Rp "${PREVIOUS_DIR}/bin/." "$LOCAL_BIN/"
+  cp -Rp "${PREVIOUS_DIR}/lib/." "$LOCAL_LIB/"
+  verify_install
+  finish_replace
+  save_config
+  now="$(get_llama_version_string "${LOCAL_BIN}/llama-server")"
+  ok "Now using the previous build: ${now}"
+  info "Run --rollback again to switch back."
+  resume_launch_agent
 }
 
 # ── Install binaries and libraries ─────────────────────────────────────────────
@@ -862,13 +1103,9 @@ install_binaries() {
   info "Installing to ${LOCAL_BIN} and ${LOCAL_LIB} …"
   mkdir -p "$LOCAL_BIN" "$LOCAL_LIB" "$MODELS_DIR"
 
-  if [[ "$MODE_UPDATE" -eq 1 ]]; then
-    cleanup_old_install
-  fi
-
-  cp -f "${bundle}"/llama-* "$LOCAL_BIN/" 2>/dev/null || true
+  cp -f "${bundle}"/llama-* "$LOCAL_BIN/" || die "Could not copy binaries to ${LOCAL_BIN}"
   [[ -f "${bundle}/rpc-server" ]] && cp -f "${bundle}/rpc-server" "$LOCAL_BIN/"
-  cp -f "${bundle}"/*.dylib "$LOCAL_LIB/" 2>/dev/null || die "No .dylib files found in ${bundle}"
+  cp -f "${bundle}"/*.dylib "$LOCAL_LIB/" || die "Could not copy libraries to ${LOCAL_LIB}"
 
   chmod +x "${LOCAL_BIN}"/llama-* 2>/dev/null || true
   [[ -f "${LOCAL_BIN}/rpc-server" ]] && chmod +x "${LOCAL_BIN}/rpc-server"
@@ -934,19 +1171,19 @@ EOF
 # ── Verify llama-server ────────────────────────────────────────────────────────
 verify_install() {
   info "Verifying llama-server …"
-  set +o pipefail
-  if "${LOCAL_BIN}/llama-server" --help 2>&1 | grep -qE 'help|usage|version'; then
-    set -o pipefail
+  if build_runs "${LOCAL_BIN}/llama-server" "$LOCAL_LIB"; then
     ok "llama-server works"
   else
-    set -o pipefail
     die "llama-server failed to start. Check Gatekeeper in System Settings → Privacy & Security"
   fi
 }
 
 # ── Download model ──────────────────────────────────────────────────────────────
+# Downloads get their final name only when complete, so a GGUF signature is
+# enough. (A size limit would reject small models and split models, whose first
+# part can be only a few MB.)
 model_is_valid() {
-  [[ -f "$MODEL_PATH" && ! -L "$MODEL_PATH" ]] && [[ "$(stat -f%z "$MODEL_PATH" 2>/dev/null || echo 0)" -gt 1000000000 ]]
+  [[ -f "$MODEL_PATH" && "$(head -c 4 "$MODEL_PATH" 2>/dev/null)" == "GGUF" ]]
 }
 
 download_model() {
@@ -989,6 +1226,11 @@ download_model() {
     --progress-bar \
     -o "$temp_file" \
     "$url"; then
+    if ! checksum_ok "$temp_file" "$(hf_file_sha256 "$url" ${auth_header[@]+"${auth_header[@]}"})"; then
+      rm -f "$temp_file"
+      warn "Checksum mismatch — the damaged download was deleted. Try again."
+      return 1
+    fi
     mv "$temp_file" "$MODEL_PATH"
   else
     # Fallback to hf / huggingface-cli if present
@@ -1008,7 +1250,7 @@ download_model() {
   else
     warn "Download incomplete or interrupted."
     info "You can resume downloading anytime by running:"
-    echo "  ./install-llama.sh --model ${MODEL_PRESET:-qwen7}"
+    echo "  ./install-llama.sh --model ${MODEL_PRESET:-$DEFAULT_PRESET}"
     echo "Or download models directly inside LlamaMate → Models…"
     return 1
   fi
@@ -1079,7 +1321,7 @@ get_lan_ip() {
 }
 
 server_is_running() {
-  pgrep -x llama-server >/dev/null 2>&1
+  [[ -n "$(our_server_pids)" ]]
 }
 
 launch_agent_loaded() {
@@ -1138,7 +1380,7 @@ show_status() {
   fi
 
   if server_is_running; then
-    server_status="${GREEN}runnning${NC} (PID $(pgrep -x llama-server | head -1))"
+    server_status="${GREEN}running${NC} (PID $(our_server_pids | head -1))"
   else
     server_status="${YELLOW}stopped${NC}"
   fi
@@ -1579,9 +1821,9 @@ bootstrap_launch_agent() {
   fi
 
   stop_llama_server
-  launchctl bootout "gui/$(id -u)" "$LAUNCH_AGENT_PLIST" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$LAUNCH_AGENT_PLIST"
-  launchctl enable "gui/$(id -u)/${LAUNCH_AGENT_LABEL}" 2>/dev/null || true
+  warn_if_port_taken || true
+  load_launch_agent || die "launchctl could not load ${LAUNCH_AGENT_PLIST}"
+  AGENT_WAS_LOADED=0
   sleep 2
 
   ok "LaunchAgent installed and running"
@@ -1613,11 +1855,8 @@ uninstall_launch_agent() {
 
 # ── Start the server ───────────────────────────────────────────────────────────
 start_server() {
-  if lsof -i ":${PORT}" -sTCP:LISTEN >/dev/null 2>&1; then
-    warn "Port ${PORT} is already in use. Stopping old process …"
-    pkill -f "llama-server.*--port ${PORT}" 2>/dev/null || true
-    sleep 1
-  fi
+  stop_llama_server
+  if warn_if_port_taken; then return 1; fi
 
   info "Starting llama-server in background …"
   mkdir -p "$(dirname "${LOG_OUT}")"
@@ -1635,7 +1874,7 @@ start_server() {
 
   sleep 2
   if server_is_running; then
-    ok "llama-server started (PID $(pgrep -x llama-server | head -1))"
+    ok "llama-server started (PID $(our_server_pids | head -1))"
     info "Stdout: ${LOG_OUT}"
     info "Errors: ${LOG_ERR}"
   else
@@ -1686,7 +1925,6 @@ main() {
   if [[ "$MODE_UPDATE" -eq 1 ]]; then
     old_ver="$(get_llama_version_string "${LOCAL_BIN}/llama-server")"
     info "Current version: ${old_ver}"
-    stop_llama_server
   fi
 
   bundle="$(find_and_prepare_bundle)"
@@ -1700,10 +1938,20 @@ main() {
   new_ver="$(get_llama_version_string "${bundle}/llama-server")"
   info "New bundle: ${bundle_name} (${new_ver})"
 
+  # The new build must start before the installed one is touched, and the
+  # installed one is restored if anything fails until finish_replace.
+  check_bundle_runs "$bundle"
+  local replacing=0
+  if [[ -e "${LOCAL_BIN}/llama-server" ]]; then
+    replacing=1
+    stop_llama_server
+    begin_replace
+  fi
   install_binaries "$bundle"
   fix_gatekeeper
-  configure_shell
   verify_install
+  [[ "$replacing" -eq 1 ]] && finish_replace
+  configure_shell
   save_config
   write_start_script
 
@@ -1746,13 +1994,17 @@ main() {
     bootstrap_launch_agent
     return 0
   fi
+  if [[ "$AGENT_WAS_LOADED" -eq 1 ]]; then
+    resume_launch_agent
+    return 0
+  fi
 
   if [[ "$SKIP_SERVER" -eq 0 ]]; then
     if model_is_valid; then
       start_server
     else
       info "Server not started: model is missing or download was skipped."
-      info "To start, download a model or run: ./install-llama.sh --model qwen7"
+      info "To start, download a model or run: ./install-llama.sh --model ${DEFAULT_PRESET}"
     fi
   else
     info "Start manually:"
@@ -1794,6 +2046,11 @@ if [[ "$MODE_UPGRADE" -eq 1 ]]; then
   [[ -f "$LAUNCH_AGENT_PLIST" ]] && INSTALL_AGENT=1
   RUN_MAIN=1
   main "$@"
+  exit 0
+fi
+
+if [[ "$MODE_ROLLBACK" -eq 1 ]]; then
+  rollback_build
   exit 0
 fi
 

@@ -36,13 +36,15 @@ jobs:
           "$RUNNER_TEMP/gguf-test" "$RUNNER_TEMP/gguf-fixtures"
 
       - name: Installer and start script tests
-        run: /bin/bash llamamate/Tests/scripts/run.sh
+        run: |
+          /bin/bash llamamate/Tests/scripts/run.sh
+          /bin/bash llamamate/Tests/scripts/update.sh
 
-      - name: Shell profile tests
+      - name: Shell profile and checksum tests
         run: |
           set -euo pipefail
           cd llamamate/Tests/profile
-          swiftc ../../Sources/llmctl/ShellProfile.swift main.swift -o "$RUNNER_TEMP/profile-test"
+          swiftc ../../Sources/llmctl/ShellProfile.swift ../../Sources/llmctl/FileHash.swift main.swift -o "$RUNNER_TEMP/profile-test"
           "$RUNNER_TEMP/profile-test" ../../../install-llama.sh
 
       - name: Build app (universal)

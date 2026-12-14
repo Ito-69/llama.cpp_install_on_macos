@@ -23,5 +23,19 @@ check("same export elsewhere is kept",
       clean("export PATH=\"$HOME/.local/bin:$PATH\"\n" + block), "export PATH=\"$HOME/.local/bin:$PATH\"\n")
 check("file without the block is unchanged", clean("\n\nx\n\n"), "\n\nx\n\n")
 
-if failures > 0 { exit(1) }
+// FileHash: more than one 8 MB chunk, checked against shasum's result.
+let path = NSTemporaryDirectory() + "llamamate-hash-\(ProcessInfo.processInfo.processIdentifier)"
+FileManager.default.createFile(atPath: path, contents: Data(repeating: 0x61, count: 20 * 1024 * 1024 + 7))
+defer { try? FileManager.default.removeItem(atPath: path) }
+let shasum = Process()
+shasum.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+shasum.arguments = ["-a", "256", path]
+let pipe = Pipe(); shasum.standardOutput = pipe
+try! shasum.run()
+let expected = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).prefix(64)
+check("sha256 matches shasum", FileHash.sha256(path: path) ?? "nil", String(expected))
+check("sha256 stops when cancelled", FileHash.sha256(path: path, isCancelled: { true }) ?? "nil", "nil")
+check("sha256 of a missing file", FileHash.sha256(path: path + "-none") ?? "nil", "nil")
+
+if failures > 0 { try? FileManager.default.removeItem(atPath: path); exit(1) }
 print("all shell profile checks passed")

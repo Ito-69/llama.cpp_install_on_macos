@@ -6,10 +6,10 @@ name: Model catalog
 
 on:
   pull_request:
-    paths: ["catalog/**", "scripts/verify-models.py", ".github/workflows/catalog.yml"]
+    paths: ["catalog/**", "install-llama.sh", "scripts/verify-models.py", ".github/workflows/catalog.yml"]
   push:
     branches: [main]
-    paths: ["catalog/**", "scripts/verify-models.py"]
+    paths: ["catalog/**", "install-llama.sh", "scripts/verify-models.py"]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:

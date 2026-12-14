@@ -12,6 +12,8 @@ struct HFRepoFile {
     let path: String
     let size: Int64
     let quant: String
+    /// SHA-256 published by Hugging Face ("" if unknown).
+    var sha256 = ""
 }
 
 enum HFError: Error, LocalizedError {
@@ -140,7 +142,8 @@ final class HuggingFaceAPI {
                        let lfsSize = (lfs["size"] as? NSNumber)?.int64Value {
                         size = lfsSize
                     }
-                    collected.append(HFRepoFile(path: path, size: size, quant: Self.parseQuant(path)))
+                    let sha = (entry["lfs"] as? [String: Any])?["oid"] as? String ?? ""
+                    collected.append(HFRepoFile(path: path, size: size, quant: Self.parseQuant(path), sha256: sha))
                 }
                 if let link = http.value(forHTTPHeaderField: "Link"),
                    let next = Self.parseNextLink(link),
