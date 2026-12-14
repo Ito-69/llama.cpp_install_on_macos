@@ -20,7 +20,7 @@ llama.cpp releases ship as bare tarballs — no installer, no PATH setup, no Gat
 
 - **One-click install** — downloads the latest llama.cpp build for your Mac and a starter model, sets up auto-start and launches the server.
 - **Menu bar control** — start / stop / restart, with a status icon that shows *running*, *loading model* and *stopped*, and tells you when another app is using the port.
-- **Models** — curated shortlist, Hugging Face search, or paste a URL. Downloads **resume** after a cancel or quit, are **size-checked**, check free disk space first, and handle **split** (`-00001-of-0000N`) and sub-folder GGUF files.
+- **Models** — curated shortlist, Hugging Face search, or paste a URL. Downloads **resume** after a cancel or quit, are **verified** (size and SHA-256), check free disk space first, and handle **split** (`-00001-of-0000N`) and sub-folder GGUF files.
 - **Server Settings in tabs** — Model, Performance, Network and Advanced; presets for Apple Silicon and Intel; an accurate **RAM estimate** read from the model's GGUF header.
 - **Faster by default** — full GPU offload, flash attention, quantized KV cache, prompt-cache reuse, and **MTP** speculative decoding switched on automatically for models that support it.
 - **Reasoning controls** — reasoning effort (Low / Medium / High / Extra high) and a thinking-token limit.
@@ -86,7 +86,7 @@ The llama icon shows the server state: **full** = running, **half-faded** = load
 | **Server Settings…** | All server options (see below) |
 | **View Server Logs…** | Live view of the server log (last 256 KB) |
 | **Check for App Update…** | Looks for a newer LlamaMate release (shows the `brew` command for Homebrew installs) |
-| **Check for llama.cpp Update…** | Looks for a newer llama.cpp build and offers **Install Update** |
+| **Check for llama.cpp Update…** | Looks for a newer llama.cpp build and offers **Install Update**. The new build is tested first, and the old one is restored if the update fails |
 | **Launch at Login** | Starts the menu bar app when you log in (the server itself always auto-starts) |
 | **Uninstall…** | See [Uninstall](#uninstall) |
 | **About LlamaMate** / **Quit** (⌘Q) | |
@@ -104,7 +104,7 @@ The llama icon shows the server state: **full** = running, **half-faded** = load
 
 The shortlist comes from [`catalog/models.json`](catalog/models.json) in this repository, so it can be updated without a new app version (the app checks for a newer list every few hours and keeps a built-in copy for offline use). Every entry is checked against Hugging Face by CI — the repo is public, the ~4-bit file exists and its size is right, and models listed with MTP really include the MTP heads — on each change and weekly.
 
-Downloads go to `~/models/` and can be cancelled and resumed — even after quitting the app. A file is only saved once its size matches Hugging Face's, and a download won't start without enough free disk space.
+Downloads go to `~/models/` and can be cancelled and resumed — even after quitting the app. A file is only saved once its size and SHA-256 checksum match Hugging Face's, and a download won't start without enough free disk space.
 
 ### Hugging Face token
 

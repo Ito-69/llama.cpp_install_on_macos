@@ -805,7 +805,7 @@ final class ModelsWindowController: NSObject, NSWindowDelegate {
         let label0 = parts.count > 1 ? "\(firstFile) (+\(parts.count - 1) parts)" : firstFile
         progressLabel.stringValue = "Downloading \(label0)…"
 
-        let downloadParts = parts.map { DownloadPart(file: $0.path, expectedSize: $0.size) }
+        let downloadParts = parts.map { DownloadPart(file: $0.path, expectedSize: $0.size, sha256: $0.sha256) }
         let model = ModelManager.shared
         let session = model.downloadModelParts(
             repo: repo,

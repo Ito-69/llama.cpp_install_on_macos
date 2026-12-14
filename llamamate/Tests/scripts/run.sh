@@ -25,10 +25,12 @@ info() { :; }; ok() { :; }; warn() { :; }
 find_hf_cli() { return 1; }
 curl() { printf 'CURL'; printf ' [%s]' "$@"; echo; return 1; }
 MODELS_DIR="$HOME/models"; MODEL_REPO=o/r; MODEL_FILE=m.gguf
-MODEL_PATH="$MODELS_DIR/m.gguf"; MODEL_LABEL="m (~1 GB)"
+MODEL_PATH="$MODELS_DIR/m.gguf"; MODEL_LABEL="m (~1 GB)"; DEFAULT_PRESET=x
 H
   fn model_is_valid
   fn download_model
+  fn checksum_ok
+  fn hf_file_sha256
   echo 'download_model || true; echo REACHED_END'
 } > "$TMP/dl.sh"
 out="$(/bin/bash "$TMP/dl.sh" 2>&1)"

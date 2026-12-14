@@ -25,6 +25,7 @@ final class ModelDownloadSession {
 struct DownloadPart {
     let file: String       // repo-relative path, may contain a subfolder
     let expectedSize: Int64 // bytes from the HF tree API; 0 = unknown
+    var sha256 = ""         // from the HF tree API; "" = unknown
 }
 
 // MARK: - Model Manager
@@ -484,6 +485,22 @@ final class DownloadCoordinator: NSObject, URLSessionDataDelegate {
     private func moveIntoPlaceAndContinue(_ sz: Int64) {
         let fm = FileManager.default
         let name = (currentFinalPath as NSString).lastPathComponent
+        let expectedHash = parts[index].sha256
+        if !expectedHash.isEmpty {
+            emitLog("Verifying \(name)…\n")
+            let actual = FileHash.sha256(path: currentTempPath) { [weak self] in self?.cancelled ?? true }
+            if cancelled {
+                emitLog("Cancelled (the download is kept).\n")
+                finish(false)
+                return
+            }
+            guard actual == expectedHash else {
+                emitLog("Checksum mismatch: \(name) is damaged and was deleted. Press Download to try again.\n")
+                try? fm.removeItem(atPath: currentTempPath)
+                finish(false)
+                return
+            }
+        }
         do {
             if fm.fileExists(atPath: currentFinalPath) { try fm.removeItem(atPath: currentFinalPath) }
             try fm.moveItem(atPath: currentTempPath, toPath: currentFinalPath)

@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 CATALOG = sys.argv[1] if len(sys.argv) > 1 else "catalog/models.json"
+INSTALLER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install-llama.sh")
 PREFERRED = ["Q4_K_M", "UD-Q4_K_XL", "Q4_K_XL", "Q4_K", "MXFP4", "Q4_0", "Q4_K_S", "IQ4_XS", "Q4_1"]
 TOLERANCE = 0.20
 SPLIT = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$")
@@ -133,6 +134,21 @@ def main():
         else:
             note = " + MTP heads" if m.get("mtp") else ""
             rows.append((repo, "ok", f"{quant} {real:.1f} GB ({path}){note}"))
+
+    # The installer's presets must point at files that exist.
+    with open(INSTALLER) as f:
+        presets = sorted(set(re.findall(r'MODEL_REPO="([^"$]+)"\s+MODEL_FILE="([^"$]+)"', f.read())))
+    if not presets:
+        rows.append((INSTALLER, "FAIL", "no presets found"))
+        failures += 1
+    for repo, name in presets:
+        try:
+            ok = name in [p for p, _ in list_files(repo)]
+            detail = name if ok else f"{name} not found"
+        except Exception as e:
+            ok, detail = False, f"{name}: {e}"
+        rows.append((repo + "  [installer]", "ok" if ok else "FAIL", detail))
+        failures += 0 if ok else 1
 
     width = max(len(r[0]) for r in rows) if rows else 10
     lines = [f"{s:4}  {repo:{width}}  {detail}" for repo, s, detail in rows]
